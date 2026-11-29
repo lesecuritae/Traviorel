@@ -45,7 +45,9 @@ INSTRUCTIONS = (
     "Benachbarte Bahnhöfe, Straßenbahn- und Bushaltestellen nicht durch ähnlich klingende Namen ersetzen."
     " next_departures liefert die nächsten Abfahrten ohne Ziel in allen Richtungen; destination ist ein optionaler "
     "Fahrtverlaufsfilter für beliebige Start-/Zielorte. Für Bus transport_mode='bus', für reine S-Bahn 'suburban', "
-    "für Nahverkehrszüge S/RB/RE 'local_train' verwenden. Bei Deutschlandticket zusätzlich deutschlandticket_only=true setzen."
+    "für Nahverkehrszüge S/RB/RE 'local_train' verwenden. Bei next_departures filtert deutschlandticket_only=true "
+    "nach Nahverkehrsarten. Bei search_ground mit vorhandenem Deutschlandticket deutschlandticket=true setzen, "
+    "damit abgedeckte Verbindungen mit ihren Zusatzkosten angezeigt werden."
     " Ohne Verkehrsmittelvorgabe meldet next_departures bei klar benachbarten Bus-/Bahnhalten beide getrennt. "
     "Bei needs_selection nicht raten, sondern die Haltestelle klären."
 )
@@ -149,11 +151,26 @@ def _connection_line(ref: str, connection: dict[str, Any]) -> str:
     lines = lines or ("Bus" if connection.get("type") == "bus" else "Zug" if connection.get("type") == "train" else "")
     live = _live_summary(connection)
     price = _euro(connection["price"]) if connection.get("price") is not None else "Preis offen"
+    if connection.get("price_semantics") == "deutschlandticket_additional_cost":
+        price += " zusätzlich (voraussichtlich vom Deutschlandticket abgedeckt)"
     note = f" – {connection['price_note']}" if connection.get("price_note") and connection.get("price") is None else ""
     return (
         f"- [{ref}] {connection.get('provider', '')} {lines}: {_hm(connection.get('departure'))} → {_hm(connection.get('arrival'))} "
         f"({_duration(connection.get('duration_minutes'))}, {connection.get('transfers', 0)} Umstiege), {price}{note}{live}"
     )
+
+
+def _with_deutschlandticket_price(connection: dict[str, Any]) -> dict[str, Any]:
+    if connection.get("deutschlandticket_covered") is not True or connection.get("additional_ticket_cost") != 0.0:
+        return connection
+    return {
+        **connection,
+        "regular_price": connection.get("price"),
+        "regular_currency": connection.get("currency"),
+        "price": 0.0,
+        "currency": "EUR",
+        "price_semantics": "deutschlandticket_additional_cost",
+    }
 
 
 def _live_summary(connection: dict[str, Any]) -> str:
@@ -222,7 +239,7 @@ async def search_ground(
         date: Reisetag YYYY-MM-DD oder "heute"/"today"; ohne Datum gilt heute laut Serverzeit. Keine Vergangenheit.
         departure_after: Früheste Abfahrt HH:MM. Ohne Uhrzeit: heute ab jetzt, an künftigen Tagen ab 06:00.
         prefer: "balanced", "cheapest", "fastest" oder "fewest_transfers".
-        deutschlandticket: Ein Deutschlandticket ist vorhanden (Nahverkehr kostet dann 0 €).
+        deutschlandticket: Ein Deutschlandticket ist vorhanden. Bei als abgedeckt erkannten Verbindungen werden die Zusatzkosten gezeigt.
         include_flix: Flix mit einbeziehen.
         limit: Höchstens so viele Verbindungen (1 bis 20).
         departure_in_minutes: Abfahrt relativ zur aktuellen Serverzeit, z.B. 60 für "in einer Stunde" (0 bis 10080).
@@ -267,6 +284,8 @@ async def search_ground(
         return _search_input_error(_validation_fields(exc, rename={"departure_date": "date"}), now)
     result = await search(request)
     connections = _find_connections(result)
+    if deutschlandticket:
+        connections = [_with_deutschlandticket_price(connection) for connection in connections]
     key = {"cheapest": lambda c: (c.get("price") is None, c.get("price") or 0), "fastest": lambda c: c.get("duration_minutes") or 10**6,
            "fewest_transfers": lambda c: (c.get("transfers") or 0, c.get("duration_minutes") or 10**6)}.get(prefer)
     if key:
@@ -282,8 +301,25 @@ async def search_ground(
     lines = [f"{len(connections)} Verbindungen {origin} → {destination} am {date} ab {departure_after} ({TZ}):"] + [_connection_line(r, c) for r, c in zip(refs, connections, strict=True)]
     lines.extend(render_notice_lines(notice_info))
     lines.append("Mit der ref in Klammern gibt es mehr: mobile_coverage, travel_warnings, delay_history.")
-    return _text("\n".join(lines), {**notice_info, "search": {"date": date, "departure_after": departure_after, "timezone": str(TZ)},
-        "connections": [{"ref": r, **{k: c.get(k) for k in ("provider", "type", "origin", "destination", "departure", "arrival", "duration_minutes", "transfers", "price", "currency", "offer_url")}} for r, c in zip(refs, connections, strict=True)]})
+    connection_fields = (
+        "provider", "type", "origin", "destination", "departure", "arrival",
+        "duration_minutes", "transfers", "price", "currency", "offer_url",
+    )
+    ticket_fields = (
+        "deutschlandticket_covered", "additional_ticket_cost", "regular_price", "regular_currency", "price_semantics",
+    )
+    return _text("\n".join(lines), {
+        **notice_info,
+        "search": {"date": date, "departure_after": departure_after, "timezone": str(TZ)},
+        "connections": [
+            {
+                "ref": ref,
+                **{key: connection.get(key) for key in connection_fields},
+                **{key: connection[key] for key in ticket_fields if key in connection},
+            }
+            for ref, connection in zip(refs, connections, strict=True)
+        ],
+    })
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
