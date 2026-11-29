@@ -136,3 +136,46 @@ def test_identical_ground_endpoints_are_rejected_in_the_shared_api_model():
     with pytest.raises(ValidationError, match="verschieden"):
         models.TripRequest(origin="Start", destination="start", departure_date="2030-09-15",
                            travel_mode="ground", journey_type="one_way")
+
+
+@pytest.mark.parametrize("has_pass", [False, True])
+def test_ground_price_applies_pass_only_to_matched_connections(monkeypatch, has_pass):
+    freeze(monkeypatch)
+    covered = {
+        "provider": "Deutsche Bahn", "type": "train", "price": 23.10, "currency": "EUR",
+        "departure": "2030-09-15T09:00+02:00", "arrival": "2030-09-15T10:34+02:00",
+        "legs": [{"line": "RE50", "mode": "train"}],
+        "deutschlandticket_covered": True, "additional_ticket_cost": 0.0,
+    }
+    unmatched = {
+        **covered, "price": 12.50, "legs": [{"line": "IC 2447", "mode": "train"}],
+        "deutschlandticket_covered": False, "additional_ticket_cost": None,
+    }
+
+    async def search(request):
+        assert request.deutschlandticket is has_pass
+        return {"connections": [unmatched, covered]}
+
+    async def notices(*args):
+        return {}
+
+    monkeypatch.setattr(mcp_server, "search", search)
+    monkeypatch.setattr(mcp_server, "_normal_notice_info", notices)
+    result = asyncio.run(mcp_server.search_ground(
+        "Leipzig Hbf", "Dresden Hbf", date="2030-09-15", departure_after="09:00",
+        prefer="cheapest", deutschlandticket=has_pass,
+    ))
+    first, second = result.structured_content["connections"]
+    lines = result.content[0].text.splitlines()
+    if has_pass:
+        assert first["price"] == 0.0
+        assert first["currency"] == "EUR"
+        assert first["regular_price"] == 23.10
+        assert first["deutschlandticket_covered"] is True
+        assert "RE50" in lines[1] and "0,00 € zusätzlich" in lines[1]
+        assert second["price"] == 12.50
+    else:
+        assert first["price"] == 12.50
+        assert second["price"] == 23.10
+        assert "zusätzlich" not in result.content[0].text
+    assert covered["price"] == 23.10
