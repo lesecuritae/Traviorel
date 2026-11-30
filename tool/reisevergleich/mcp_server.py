@@ -585,11 +585,14 @@ async def delay_history(ref: str) -> CallToolResult:
     if not legs:
         return _text("Für diese Verbindung gibt es keine Verspätungsdaten (nur Züge der Deutschen Bahn und ihrer Partner).", {"legs": []})
     state = delay_index.request_build()
-    if state["state"] in {"disabled", "empty", "building"} and not delay_index.built_months():
-        if state["state"] == "disabled":
-            return _text("Der Verspätungsindex ist abgeschaltet (DELAY_INDEX=0).", {"index": state})
-        months = len(state.get("wanted_months") or [])
-        return _text(f"Der Verspätungsindex wird gerade zum ersten Mal aufgebaut ({months} Monate, etwa 2 Minuten je Monat). Bitte in einigen Minuten noch einmal fragen.", {"index": state})
+    if state["state"] == "disabled":
+        return _text("Der Verspätungsindex ist abgeschaltet (DELAY_INDEX=0).", {"index": state})
+    if not state["built_months"]:
+        if state["state"] == "building":
+            return _text("Der Verspätungsindex wird gerade zum ersten Mal aufgebaut.", {"index": state})
+        if state["error"]:
+            return _text("Der Abruf der Verspätungsarchive ist fehlgeschlagen und wird später erneut versucht.", {"index": state})
+        return _text("Es sind noch keine Monatsarchive im Verspätungsindex verfügbar.", {"index": state})
     rows = []
     for leg in legs:
         stats = await delay_index.arrival_stats(leg["train_type"], leg["train_number"], leg.get("destination_id") or "")
@@ -597,13 +600,18 @@ async def delay_history(ref: str) -> CallToolResult:
     lines = [f"Historische Pünktlichkeit ({', '.join(state['built_months'][::-1]) or 'Index wird aufgebaut'}):"]
     for row in rows:
         st = row["stats"]
-        if not st or "ran" not in st:
+        if not st:
             lines.append(f"- {row['train']} → {row['to']}: keine Daten für diesen Halt.")
+            continue
+        period = " bis ".join(dict.fromkeys(st["months"]))
+        sample = f"{st['events']} Halte, {period}"
+        if "ran" not in st:
+            lines.append(f"- {row['train']} → {row['to']}: 100 % Ausfälle (Grundlage: {sample}).")
             continue
         lines.append(
             f"- {row['train']} → {row['to']}: {st['on_time_5_percent']} % höchstens 5 min, {st['on_time_10_percent']} % höchstens 10 min, "
             f"{st['within_30_percent']} % höchstens 30 min verspätet; Ø {str(st['average_delay_minutes']).replace('.', ',')} min; "
-            f"{str(st['cancelled_percent']).replace('.', ',')} % Ausfälle (Grundlage: {st['events']} Halte)."
+            f"{str(st['cancelled_percent']).replace('.', ',')} % Ausfälle (Grundlage: {sample})."
         )
     transfers = []
     for incoming, outgoing in zip(rows, rows[1:], strict=False):
@@ -624,7 +632,7 @@ async def delay_history(ref: str) -> CallToolResult:
         lines.append(f"- Umstieg in {incoming['to']} ({minutes} min): Anschluss erreichbar bei {chance}, sofern der zweite Zug pünktlich fährt.")
     for row in rows:
         row.pop("leg", None)
-    return _text("\n".join(lines), {"legs": rows, "transfers": transfers, "index": state})
+    return _text("\n".join(lines), {"legs": rows, "transfers": transfers, "index": state, "source": delay_index.DATASET})
 
 
 def _dt(value: Any):

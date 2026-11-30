@@ -21,7 +21,7 @@ from .utils import parse_datetime
 STATS_SCHEMA = 2
 DIRECT_ON_TIME_LIMIT_MINUTES = 10
 _STOP_ID_RE = re.compile(r"^(.+-\d{10})-(\d+)$")
-_TRAIN_TYPES = {"ICE", "IC", "EC", "ECE", "RE", "RB", "S", "IRE", "NJ", "RJ", "RJX"}
+_TRAIN_TYPES = {"ICE", "IC", "EC", "ECE", "RE", "RB", "S", "IRE", "NJ", "RJ", "RJX", "NX"}
 
 
 def normalize_eva(value: Any) -> str | None:
@@ -94,7 +94,10 @@ def build_relation_samples(
         service_day = planned_departure.date()
         if (window_start and service_day < window_start) or (window_end and service_day > window_end):
             continue
-        canceled = origin.get("is_canceled") is True or destination.get("is_canceled") is True
+        canceled = (
+            origin.get("departure_is_canceled", origin.get("is_canceled")) is True
+            or destination.get("arrival_is_canceled", destination.get("is_canceled")) is True
+        )
         sample = {
             "run_instance_id": run_id, "service_date": service_day,
             "planned_departure": planned_departure, "origin_eva": origin_eva,
