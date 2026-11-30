@@ -24,10 +24,14 @@ from .config import (
 )
 
 SOURCE = "piebro/deutsche-bahn-data"
-DETAIL_SCHEMA = 1
+DETAIL_SCHEMA = 2
+MAX_ARCHIVE_BYTES = 1024 ** 3
+STANDARD_RAIL_TYPES = ("ICE", "IC", "EC", "ECE", "RE", "RB", "S", "IRE", "NJ", "RJ", "RJX", "FLX", "TGV", "EN", "REX")
+NON_RAIL_CODES = ("BUS", "SEV", "BSV", "BVS", "BV", "EV", "EVS", "TRAM", "SUBWAY", "FERRY", "U")
+ARCHIVE_LINE_PATTERN = r"^(ICE|IC|EC|ECE|IRE|REX|RE|RB|RS|S|NJ|RJX|RJ|FLX|TGV|EN|MEX|FEX|HBX|A|RT)\s*[0-9]"
 DETAIL_COLUMNS = (
     "id", "station_name", "xml_station_name", "eva", "train_number", "line_number",
-    "final_destination_station", "time", "is_canceled", "train_type", "train_line_ride_id",
+    "final_destination_station", "time", "arrival_is_canceled", "departure_is_canceled", "train_type", "train_line_ride_id",
     "train_line_station_num", "arrival_planned_time", "arrival_change_time",
     "departure_planned_time", "departure_change_time",
 )
@@ -231,6 +235,19 @@ def _quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def archive_rail_condition(columns: set[str]) -> str:
+    """Rail categories and operator rows that have a recognisable rail line."""
+    kind = "upper(trim(cast(train_type AS VARCHAR)))"
+    line = "upper(trim(cast(line_number AS VARCHAR)))" if "line_number" in columns else "''"
+    standard = ",".join(_quote(value) for value in STANDARD_RAIL_TYPES)
+    excluded = ",".join(_quote(value) for value in NON_RAIL_CODES)
+    return (
+        f"regexp_full_match({kind}, '[A-Z][A-Z0-9-]{{0,15}}') AND {kind} NOT IN ({excluded}) "
+        f"AND NOT regexp_matches(coalesce({line}, ''), '^(SEV|BSV|BUS|EVS?)([^A-Z]|$)') "
+        f"AND ({kind} IN ({standard}) OR regexp_matches({line}, {_quote(ARCHIVE_LINE_PATTERN)}))"
+    )
+
+
 def valid_parquet(path: Path) -> tuple[bool, int]:
     if not path.is_file() or path.is_symlink() or path.stat().st_size <= 8:
         return False, 0
@@ -254,17 +271,24 @@ def _copy_filtered(source: str, target: Path, spec: DetailSpec) -> int:
             extension_home.mkdir(parents=True, exist_ok=True)
             con.execute(f"SET home_directory={_quote(str(extension_home))}")
             con.execute(f"SET http_timeout={int(HISTORY_REMOTE_TIMEOUT)}")
-        columns = ",".join(f'"{name}"' for name in DETAIL_COLUMNS)
+        names = {row[0] for row in con.execute("DESCRIBE SELECT * FROM read_parquet(?)", [source]).fetchall()}
+        columns = ",".join(
+            '"is_canceled" AS "' + name + '"'
+            if name in {"arrival_is_canceled", "departure_is_canceled"} and name not in names and "is_canceled" in names
+            else f'"{name}"'
+            for name in DETAIL_COLUMNS
+        )
         con.execute(
-            f"COPY (SELECT {columns} FROM read_parquet(?) WHERE upper(trim(cast(train_type AS VARCHAR)))=? AND trim(cast(train_number AS VARCHAR))=?) TO {_quote(str(target))} (FORMAT PARQUET, COMPRESSION ZSTD)",
-            [source, spec.train_type, spec.train_number],
+            f"COPY (SELECT {columns} FROM read_parquet(?) WHERE upper(trim(cast(train_type AS VARCHAR)))=? AND trim(cast(train_number AS VARCHAR))=? "
+            f"AND {archive_rail_condition(names)}) TO {_quote(str(target))} (FORMAT PARQUET, COMPRESSION ZSTD)",
+            [source, spec.train_type.upper(), spec.train_number],
         )
         return int(con.execute("SELECT count(*) FROM read_parquet(?)", [str(target)]).fetchone()[0])
     finally:
         con.close()
 
 
-def _download_month(url: str, directory: Path) -> Path:
+def download_archive_month(url: str, directory: Path, *, max_bytes: int = MAX_ARCHIVE_BYTES) -> Path:
     fd, name = tempfile.mkstemp(prefix="history-month-", suffix=".parquet", dir=directory)
     os.close(fd)
     path = Path(name)
@@ -272,17 +296,21 @@ def _download_month(url: str, directory: Path) -> Path:
     try:
         response = curl_requests.get(
             url,
-            headers={"User-Agent": "Traviorel/0.3.8"},
+            headers={"User-Agent": "Traviorel/0.3.9"},
             impersonate="firefox",
             timeout=HISTORY_REMOTE_TIMEOUT,
             allow_redirects=True,
             stream=True,
         )
         response.raise_for_status()
+        received = 0
         with path.open("wb") as output:
             for chunk in response.iter_content(chunk_size=1024 * 1024):
                 if not chunk:
                     continue
+                received += len(chunk)
+                if received > max_bytes:
+                    raise ValueError("history_archive_exceeds_size_limit")
                 output.write(chunk)
             output.flush()
             os.fsync(output.fileno())
@@ -306,7 +334,7 @@ def query_remote_month(spec: DetailSpec, target: Path) -> tuple[int, str]:
             errors.append(f"{type(exc).__name__}: {exc}")
     downloaded: Path | None = None
     try:
-        downloaded = _download_month(https_url, target.parent)
+        downloaded = download_archive_month(https_url, target.parent)
         return _copy_filtered(str(downloaded), target, spec), "curl_cffi_download_fallback"
     except Exception as exc:
         errors.append(f"{type(exc).__name__}: {exc}")

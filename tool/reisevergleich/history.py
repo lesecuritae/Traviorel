@@ -15,13 +15,13 @@ from .config import (
     HISTORY_DEFAULT_WINDOW_DAYS, HISTORY_ENABLED, HISTORY_MAX_CONCURRENCY,
     HISTORY_REMOTE_TIMEOUT, HISTORY_SOURCE_REVISION, HISTORY_STATS_TTL, TZ,
 )
-from .history_cache import DETAIL_SCHEMA, SOURCE, DetailSpec, ensure_detail_cache, protect_detail_paths
+from .history_cache import ARCHIVE_LINE_PATTERN, DETAIL_SCHEMA, NON_RAIL_CODES, SOURCE, DetailSpec, ensure_detail_cache, protect_detail_paths
 from .utils import parse_datetime
 
 STATS_SCHEMA = 2
 DIRECT_ON_TIME_LIMIT_MINUTES = 10
 _STOP_ID_RE = re.compile(r"^(.+-\d{10})-(\d+)$")
-_TRAIN_TYPES = {"ICE", "IC", "EC", "ECE", "RE", "RB", "S", "IRE", "NJ", "RJ", "RJX"}
+_GENERIC_TRAIN_TYPES = {"TRAIN", "RAIL", "REGIONAL", "REGIONALEXPRESS", "SUBURBAN", "NATIONAL", "NATIONALEXPRESS"}
 
 
 def normalize_eva(value: Any) -> str | None:
@@ -94,7 +94,10 @@ def build_relation_samples(
         service_day = planned_departure.date()
         if (window_start and service_day < window_start) or (window_end and service_day > window_end):
             continue
-        canceled = origin.get("is_canceled") is True or destination.get("is_canceled") is True
+        canceled = (
+            origin.get("departure_is_canceled", origin.get("is_canceled")) is True
+            or destination.get("arrival_is_canceled", destination.get("is_canceled")) is True
+        )
         sample = {
             "run_instance_id": run_id, "service_date": service_day,
             "planned_departure": planned_departure, "origin_eva": origin_eva,
@@ -270,17 +273,30 @@ async def _statistics_for_leg(
     return await cached_call("history.stats", key, HISTORY_STATS_TTL, produce)
 
 
-def _leg_identity(leg: dict[str, Any]) -> tuple[str, str, str, str] | None:
+def archive_arrival_identity(leg: dict[str, Any]) -> tuple[str, str, str] | None:
+    if not _is_rail_leg(leg):
+        return None
     number = normalize_train_number(leg.get("train_number") or leg.get("fahrt_nr"))
-    origin = leg.get("origin") if isinstance(leg.get("origin"), dict) else {"id": leg.get("origin_id")}
     destination = leg.get("destination") if isinstance(leg.get("destination"), dict) else {"id": leg.get("destination_id")}
     train_type = normalize_train_type(leg.get("train_type"))
-    line = normalize_train_type(leg.get("line_name") or leg.get("line"))
-    if train_type not in _TRAIN_TYPES and line:
-        candidate = line.split(" ", 1)[0]
-        train_type = candidate if candidate in _TRAIN_TYPES else None
-    values = (train_type, number, normalize_eva(origin.get("id")), normalize_eva(destination.get("id")))
-    return values if all(values) else None
+    if train_type in NON_RAIL_CODES:
+        return None
+    if not train_type or train_type in _GENERIC_TRAIN_TYPES or not re.fullmatch(r"[A-Z][A-Z0-9-]{0,15}", train_type):
+        line = normalize_train_type(leg.get("line_name") or leg.get("line")) or ""
+        match = re.match(ARCHIVE_LINE_PATTERN, line)
+        train_type = match[1] if match else None
+    eva = normalize_eva(destination.get("id"))
+    return (train_type, number, eva) if train_type and number and eva and eva.isdecimal() else None
+
+
+def _leg_identity(leg: dict[str, Any]) -> tuple[str, str, str, str] | None:
+    arrival = archive_arrival_identity(leg)
+    origin = leg.get("origin") if isinstance(leg.get("origin"), dict) else {"id": leg.get("origin_id")}
+    origin_eva = normalize_eva(origin.get("id"))
+    if not arrival or not origin_eva or not origin_eva.isdecimal():
+        return None
+    train_type, number, destination_eva = arrival
+    return train_type, number, origin_eva, destination_eva
 
 
 def _is_rail_leg(leg: dict[str, Any]) -> bool:

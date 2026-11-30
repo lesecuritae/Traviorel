@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import asyncio
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -13,6 +14,7 @@ import os
 
 from db_cffi_bridge import router as db_cffi_router
 from reisevergleich import router as reisevergleich_router
+from reisevergleich import delay_index
 from reisevergleich.config import APP_VERSION
 from reisevergleich.history_scheduler import start_scheduler, stop_scheduler
 from reisevergleich.price_history import start_watch_loop
@@ -40,12 +42,16 @@ _mcp = _mcp_app()
 async def lifespan(_app: FastAPI):
     scheduler = start_scheduler()
     watcher = start_watch_loop()
+    index_updater = asyncio.create_task(delay_index.refresh_loop(), name="traviorel-delay-index") if delay_index.ENABLED else None
     try:
         async with contextlib.AsyncExitStack() as stack:
             if _mcp is not None:
                 await stack.enter_async_context(_mcp[1].router.lifespan_context(_mcp[0]))
             yield
     finally:
+        if index_updater is not None:
+            index_updater.cancel()
+            await asyncio.gather(index_updater, return_exceptions=True)
         if watcher is not None:
             watcher[1].set()
             watcher[0].cancel()

@@ -79,7 +79,15 @@ with tempfile.TemporaryDirectory(prefix="traviorel-history-curl-") as directory:
 
     history_cache.curl_requests.get = fake_get
     try:
-        downloaded = history_cache._download_month("https://huggingface.co/test.parquet", Path(directory))
+        downloaded = history_cache.download_archive_month("https://huggingface.co/test.parquet", Path(directory))
+        response.closed = False
+        try:
+            history_cache.download_archive_month("https://huggingface.co/test.parquet", Path(directory), max_bytes=10)
+        except ValueError as exc:
+            assert str(exc) == "history_archive_exceeds_size_limit"
+        else:
+            raise AssertionError("Archive size limit was ignored")
+        assert list(Path(directory).iterdir()) == [downloaded]
     finally:
         history_cache.curl_requests.get = original_get
     assert downloaded.read_bytes() == b"parquet-payload"

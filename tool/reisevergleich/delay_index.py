@@ -14,14 +14,16 @@ import json
 import logging
 import os
 import sqlite3
+import tempfile
 import threading
 import time
 import urllib.request
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from .config import HISTORY_CACHE_DIR
+from .config import HISTORY_CACHE_DIR, TZ
+from .history_cache import MAX_ARCHIVE_BYTES, archive_rail_condition, download_archive_month
 
 LOG = logging.getLogger(__name__)
 
@@ -32,8 +34,12 @@ SOURCE_TEMPLATE = os.environ.get(
 TREE_URL = f"https://huggingface.co/api/datasets/{DATASET}/tree/main/monthly_processed_data"
 MONTHS = min(max(int(os.environ.get("DELAY_INDEX_MONTHS", "3")), 1), 12)
 ENABLED = os.environ.get("DELAY_INDEX", "1").strip().lower() not in {"0", "false", "no", "off"}
-RAIL_TYPES = ("ICE", "IC", "EC", "ECE", "RE", "RB", "S", "IRE", "NJ", "RJ", "RJX", "FLX", "TGV")
+INDEX_REVISION = 3
+INITIAL_REFRESH_DELAY = 60
+REFRESH_INTERVAL = 86400
+RETRY_INTERVAL = 900
 _lock = threading.Lock()
+_next_build = 0.0
 _state: dict[str, Any] = {"running": False, "current": None, "done": [], "error": None}
 
 
@@ -52,6 +58,7 @@ def _connect() -> sqlite3.Connection:
     db.executescript(
         f"""
         CREATE TABLE IF NOT EXISTS months(month TEXT PRIMARY KEY, built_at REAL NOT NULL, rows INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS month_revisions(month TEXT PRIMARY KEY, revision INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS stats(
             month TEXT NOT NULL, train_type TEXT NOT NULL, train_number TEXT NOT NULL, eva TEXT NOT NULL,
             n INTEGER NOT NULL, cancelled INTEGER NOT NULL, sum_delay REAL NOT NULL, {columns},
@@ -63,12 +70,12 @@ def _connect() -> sqlite3.Connection:
     return db
 
 
-def wanted_months(today: date | None = None, count: int = MONTHS) -> list[str]:
+def wanted_months(today: date | None = None, count: int | None = None) -> list[str]:
     """Die letzten ``count`` vollständigen Monate, neuester zuerst (YYYY-MM)."""
-    today = today or date.today()
+    today = today or datetime.now(TZ).date()
     year, month = today.year, today.month
     months = []
-    for _ in range(count):
+    for _ in range(MONTHS if count is None else count):
         month -= 1
         if month == 0:
             year, month = year - 1, 12
@@ -86,45 +93,65 @@ def _available_months() -> set[str] | None:
         return None
 
 
-def _aggregate_month(month: str) -> list[tuple]:
+def _aggregate_parquet(source: str) -> list[tuple]:
     import duckdb
 
-    source = SOURCE_TEMPLATE.format(month=month)
-    types = ", ".join(f"'{value}'" for value in RAIL_TYPES)
     con = duckdb.connect()
     try:
-        con.execute("SET http_timeout=300")
+        if source.startswith(("https://", "hf://")):
+            con.execute("SET http_timeout=300")
         con.execute("SET threads=2")
         con.execute("SET memory_limit='1GB'")
+        columns = {row[0] for row in con.execute("DESCRIBE SELECT * FROM read_parquet(?)", [source]).fetchall()}
+        canceled = "arrival_is_canceled" if "arrival_is_canceled" in columns else "is_canceled"
         counts = ",\n                   ".join(
-            f"sum(CASE WHEN NOT coalesce(arrival_is_canceled, false) AND date_diff('minute', arrival_planned_time, arrival_change_time) <= {t} THEN 1 ELSE 0 END) AS c{t}"
+            f"sum(CASE WHEN NOT coalesce({canceled}, false) AND date_diff('minute', arrival_planned_time, arrival_change_time) <= {t} THEN 1 ELSE 0 END) AS c{t}"
             for t in THRESHOLDS
         )
         return con.execute(
             f"""
-            SELECT train_type, train_number, ltrim(eva, '0') AS eva,
+            SELECT upper(trim(train_type)), trim(train_number), ltrim(eva, '0') AS eva,
                    count(*) AS n,
-                   sum(CASE WHEN coalesce(arrival_is_canceled, false) THEN 1 ELSE 0 END) AS cancelled,
-                   sum(CASE WHEN NOT coalesce(arrival_is_canceled, false) THEN date_diff('second', arrival_planned_time, arrival_change_time) / 60.0 ELSE 0 END) AS sum_delay,
+                   sum(CASE WHEN coalesce({canceled}, false) THEN 1 ELSE 0 END) AS cancelled,
+                   sum(CASE WHEN NOT coalesce({canceled}, false) THEN date_diff('second', arrival_planned_time, arrival_change_time) / 60.0 ELSE 0 END) AS sum_delay,
                    {counts}
-            FROM read_parquet('{source}')
-            WHERE train_type IN ({types}) AND arrival_planned_time IS NOT NULL AND arrival_change_time IS NOT NULL
+            FROM read_parquet(?)
+            WHERE {archive_rail_condition(columns)} AND trim(train_number) <> '' AND trim(eva) <> ''
+                AND arrival_planned_time IS NOT NULL
+                AND (arrival_change_time IS NOT NULL OR {canceled} IS TRUE)
             GROUP BY 1, 2, 3
-            """
+            """,
+            [source],
         ).fetchall()
     finally:
         con.close()
 
 
+def _aggregate_month(month: str) -> list[tuple]:
+    source = SOURCE_TEMPLATE.format(month=month)
+    try:
+        return _aggregate_parquet(source)
+    except Exception:
+        if not source.startswith("https://"):
+            raise
+        LOG.info("Verspätungsindex %s: Archiv wird nach fehlgeschlagenem Direktzugriff gestreamt", month)
+        with tempfile.TemporaryDirectory(prefix="traviorel-delay-index-") as directory:
+            archive = download_archive_month(source, Path(directory), max_bytes=MAX_ARCHIVE_BYTES)
+            return _aggregate_parquet(str(archive))
+
+
 def build_month(month: str) -> int:
     rows = _aggregate_month(month)
+    if not rows:
+        raise ValueError("history_archive_has_no_arrivals")
     with _connect() as db:
         db.execute("DELETE FROM stats WHERE month = ?", (month,))
         db.executemany(f"INSERT INTO stats VALUES ({','.join('?' * (7 + len(THRESHOLDS)))})", [(month, *row) for row in rows])
         db.execute("INSERT OR REPLACE INTO months VALUES (?, ?, ?)", (month, time.time(), len(rows)))
-        keep = wanted_months(count=MONTHS)
-        db.execute(f"DELETE FROM stats WHERE month NOT IN ({','.join('?' * len(keep))})", keep)
-        db.execute(f"DELETE FROM months WHERE month NOT IN ({','.join('?' * len(keep))})", keep)
+        db.execute("INSERT OR REPLACE INTO month_revisions VALUES (?, ?)", (month, INDEX_REVISION))
+        db.execute("DELETE FROM months WHERE month NOT IN (SELECT month FROM months ORDER BY month DESC LIMIT ?)", (MONTHS,))
+        db.execute("DELETE FROM stats WHERE month NOT IN (SELECT month FROM months)")
+        db.execute("DELETE FROM month_revisions WHERE month NOT IN (SELECT month FROM months)")
     return len(rows)
 
 
@@ -133,26 +160,37 @@ def built_months() -> list[str]:
         return [row[0] for row in db.execute("SELECT month FROM months ORDER BY month DESC")]
 
 
+def _current_months() -> set[str]:
+    with _connect() as db:
+        return {row[0] for row in db.execute("SELECT month FROM month_revisions WHERE revision = ?", (INDEX_REVISION,))}
+
+
 def _run_build() -> None:
+    global _next_build
+    failed = []
     try:
         available = _available_months()
+        current = _current_months()
         for month in wanted_months():
-            if month in built_months():
-                _state["done"].append(month)
-                continue
-            if available is not None and month not in available:
+            if month in current or (available is not None and month not in available):
                 continue
             _state["current"] = month
             LOG.info("Verspätungsindex: Monat %s wird aufgebaut", month)
-            build_month(month)
-            _state["done"].append(month)
-        _state["error"] = None
+            try:
+                build_month(month)
+                _state["done"].append(month)
+            except Exception as exc:
+                LOG.warning("Verspätungsindex %s: Import fehlgeschlagen (%s)", month, type(exc).__name__)
+                failed.append(month)
+        _state["error"] = f"Import fehlgeschlagen: {', '.join(failed)}" if failed else None
     except Exception as exc:  # noqa: BLE001
-        LOG.exception("Verspätungsindex konnte nicht aufgebaut werden")
-        _state["error"] = f"{type(exc).__name__}: {exc}"
+        LOG.warning("Verspätungsindex konnte nicht aufgebaut werden (%s)", type(exc).__name__)
+        _state["error"] = "Index konnte nicht aktualisiert werden"
     finally:
-        _state["running"] = False
-        _state["current"] = None
+        with _lock:
+            _next_build = time.monotonic() + (RETRY_INTERVAL if _state["error"] else REFRESH_INTERVAL)
+            _state["running"] = False
+            _state["current"] = None
 
 
 def request_build() -> dict[str, Any]:
@@ -160,11 +198,21 @@ def request_build() -> dict[str, Any]:
     if not ENABLED:
         return {"state": "disabled"}
     with _lock:
-        missing = [month for month in wanted_months() if month not in built_months()]
-        if missing and not _state["running"]:
+        if not _state["running"] and time.monotonic() >= _next_build and set(wanted_months()) - _current_months():
             _state.update(running=True, current=None, done=[], error=None)
             threading.Thread(target=_run_build, name="delay-index", daemon=True).start()
     return status()
+
+
+async def refresh_loop() -> None:
+    """Check for missing or stale archive months without relying on an MCP request."""
+    await asyncio.sleep(INITIAL_REFRESH_DELAY)
+    while True:
+        try:
+            await asyncio.to_thread(request_build)
+        except (OSError, sqlite3.Error) as exc:
+            LOG.warning("Verspätungsindex konnte nicht geprüft werden (%s)", type(exc).__name__)
+        await asyncio.sleep(RETRY_INTERVAL)
 
 
 def status() -> dict[str, Any]:
@@ -175,7 +223,7 @@ def status() -> dict[str, Any]:
     ready = bool(built)
     running = bool(_state["running"])
     return {
-        "state": "building" if running else ("ready" if ready and not [m for m in wanted if m not in built] else ("partial" if ready else "empty")),
+        "state": "building" if running else ("ready" if ready and set(wanted) <= _current_months() else ("partial" if ready else "empty")),
         "built_months": built, "wanted_months": wanted, "current_month": _state["current"], "error": _state["error"],
     }
 
