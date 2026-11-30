@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.12 - 2026-11-30
+
+- Die MCP-Routensuche liefert zu jeder Verbindung amtliche Warnungen und eine Mobilfunkübersicht. Identische Strecken teilen sich die Analyse. Warnmeldungen und Mobilfunkdaten behalten ihre eigenen Cache-Fristen.
+- Die MCP-Routensuche fragt Fahrten für heute frisch ab. Die Live-Auskunft bestätigt gemeldete Haltausfälle für den konkreten Zug und Einstieg über die DB-Abfahrtstafel.
+- Parallele erste Cache-Zugriffe initialisieren SQLite zuverlässig.
+
 ## 0.3.11 - 2026-11-30
 
 - MCP-Reisesuchen und historische Auskünfte nennen den tatsächlichen Betreiber aus den Fahrplandaten. Die Datenquelle bleibt in den strukturierten Ergebnissen separat erhalten.
