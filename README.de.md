@@ -110,6 +110,8 @@ Traviorel bringt unter `/mcp` (Streamable HTTP) einen MCP-Server mit. Ein Assist
 | `watch_route`, `list_watched_routes`, `stop_watching` | bis zu 5 Bodenstrecken täglich beobachten, damit der Preisverlauf wächst |
 | `find_station` | Bahnhöfe und Haltestellen zu einem Namen |
 
+`search_ground` liefert amtliche Warnungen und eine Mobilfunkübersicht direkt je Verbindung. Amtliche Warnungen werden standardmäßig fünf Minuten zwischengespeichert. Erfolgreiche Mobilfunkanalysen werden für die gleiche Strecke bis zu sieben Tage wiederverwendet. Die Mobilfunkwerte sind Outdoor-Schätzungen für Stichproben entlang der Strecke. Fehlende Daten werden als nicht verfügbar markiert. Die separaten Werkzeuge `travel_warnings` und `mobile_coverage` liefern bei Bedarf Details.
+
 `search_ground` versteht `date="heute"` und verwendet ohne Uhrzeit für heute die aktuelle Serverzeit. Für „in einer Stunde“ wird `departure_in_minutes=60` gesetzt; der Server berechnet auch den Datumswechsel. `current_time` gibt die maßgebliche Serverzeit mit Zeitzone zurück.
 
 `next_departures` braucht nur `origin`. Mit `destination` werden Abfahrten anhand einer tatsächlichen Verbindung zum Ziel gefiltert, nicht anhand des Endzieltexts am Fahrzeug. Die Antworten unterscheiden Richtung, Planzeit, erwartete Abfahrt und Ausfälle. UTC-Zeitstempel werden für die Textantwort in die Serverzeitzone umgerechnet.

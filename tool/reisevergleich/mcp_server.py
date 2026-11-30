@@ -10,8 +10,9 @@ import asyncio
 import os
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -21,6 +22,8 @@ from pydantic import ValidationError
 from . import delay_index, price_history as prices
 from .config import APP_VERSION, TZ
 from .coverage import analyze_route
+from .coverage.cache import waypoint_hash
+from .coverage.mapper import route_waypoints
 from .models import DepartureRequest, HotelRequest, PriceCalendarRequest, StationSelection, TripRequest
 from .ground_transport import GroundTransportMode
 from .history import archive_arrival_identity
@@ -35,9 +38,9 @@ from .warnings import warnings_for_routes
 INSTRUCTIONS = (
     "Reisevergleich für Reisen aus Deutschland: Bahn (Deutsche Bahn, Deutschlandticket), Flix, Nahverkehr, Flüge, "
     "Hotels und Transfers. search_hotels sucht Hotels ohne unnötige Flugplanung. search_ground vergleicht Bodenverbindungen, plan_flight_trip plant eine Flugreise mit "
-    "Anreise, Hotel und Gesamtkosten, price_calendar zeigt den günstigsten Tag. Jede Verbindung hat eine ref; damit "
-    "liefern mobile_coverage (Mobilfunk entlang der Strecke), travel_warnings (amtliche Warnungen) und "
-    "delay_history (wie pünktlich die Verbindung historisch war) weitere Angaben. Traviorel bucht nichts; Preise "
+    "Anreise, Hotel und Gesamtkosten, price_calendar zeigt den günstigsten Tag. search_ground liefert je Verbindung "
+    "aktuelle amtliche Warnungen und eine Mobilfunkübersicht. mobile_coverage, travel_warnings und delay_history "
+    "liefern mit der ref bei Bedarf Details oder einen Einzelabruf. Traviorel bucht nichts; Preise "
     "sind Richtwerte und müssen beim Anbieter bestätigt werden. "
     "Bei Verbindungen bezeichnet provider die Datenquelle. Nenne als Betreiber die Werte aus operators, sofern vorhanden. "
     "current_time liefert aktuelles Datum und Uhrzeit vom Server. Für heute kann date='heute' gesetzt werden. "
@@ -56,6 +59,7 @@ INSTRUCTIONS = (
 
 REF_TTL_SECONDS = 3600
 MAX_REFS = 400
+ROUTE_CONTEXT_TIMEOUT = 36.0
 
 mcp = MCPServer("traviorel", version=APP_VERSION, instructions=INSTRUCTIONS)
 _refs: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
@@ -209,6 +213,95 @@ def _text(text: str, structured: dict[str, Any]) -> CallToolResult:
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
 
 
+async def _ground_route_context(connections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # Identische Strecken können zu verschiedenen Uhrzeiten angeboten werden.
+    deadline = asyncio.get_running_loop().time() + ROUTE_CONTEXT_TIMEOUT
+    warning_slots = asyncio.Semaphore(2)
+    coverage_slots = asyncio.Semaphore(3)
+
+    async def load(
+        slots: asyncio.Semaphore, fetch: Callable[[], Awaitable[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        try:
+            async with asyncio.timeout_at(deadline), slots:
+                return await fetch()
+        except TimeoutError:
+            return {"status": "unavailable", "reason": "timeout"}
+        except Exception:
+            return {"status": "unavailable", "reason": "lookup_failed"}
+
+    async def enrich(connection: dict[str, Any], has_coordinates: bool) -> dict[str, Any]:
+        async def get_warnings() -> dict[str, Any]:
+            if not has_coordinates:
+                return {"status": "unavailable", "reason": "route_geometry_missing"}
+            return await warnings_for_routes([connection])
+
+        warnings, coverage = await asyncio.gather(
+            load(warning_slots, get_warnings),
+            load(coverage_slots, lambda: analyze_route(connection)),
+        )
+        return {
+            "travel_warnings": {
+                **{key: warnings[key] for key in ("status", "reason", "source") if key in warnings},
+                "warnings": [
+                    {key: warning[key] for key in ("id", "title", "severity", "issuer", "starts_at", "expires_at", "affected_stops")
+                     if key in warning}
+                    for warning in warnings.get("warnings", [])
+                ],
+            },
+            "mobile_coverage": {
+                **{key: coverage[key] for key in ("status", "reason", "scope", "source") if key in coverage},
+                **{
+                    key: [
+                        {field: network[field] for field in ("name", "coverage_percent", "data_quality") if field in network}
+                        for network in coverage[key]
+                    ]
+                    for key in ("networks", "operator_networks") if key in coverage
+                },
+            },
+        }
+
+    tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
+    ordered = []
+    for connection in connections:
+        waypoints = route_waypoints(connection)
+        # Keep the warning status tied to the route geometry, including the stop names.
+        key = waypoint_hash(waypoints)
+        if key not in tasks:
+            tasks[key] = asyncio.create_task(enrich(connection, any(point.get("latitude") is not None for point in waypoints)))
+        ordered.append(tasks[key])
+    return await asyncio.gather(*ordered)
+
+
+def _ground_context_line(context: dict[str, Any]) -> str:
+    warning_info = context["travel_warnings"]
+    warnings = warning_info["warnings"]
+    if warnings:
+        titles = "; ".join(
+            f"{warning['title']} ({', '.join(warning['affected_stops'])})" if warning.get("affected_stops") else warning["title"]
+            for warning in warnings
+        )
+        warning_text = f"Aktuelle Warnungen: {titles}"
+    elif warning_info["status"] == "empty":
+        warning_text = "Keine aktuellen amtlichen Warnungen den Streckenpunkten zugeordnet"
+    else:
+        warning_text = "Amtliche Warnungen für diese Verbindung nicht verfügbar"
+
+    coverage = context["mobile_coverage"]
+    operators = [network for network in coverage.get("operator_networks", []) if network.get("coverage_percent") is not None]
+    networks = operators or coverage.get("networks", [])
+    percentages = ", ".join(
+        f"{network['name']} {network['coverage_percent']} %" for network in networks
+        if network.get("coverage_percent") is not None
+    )
+    if percentages:
+        scope = "nur deutscher Streckenabschnitt" if coverage.get("scope") == "germany_only" else "Streckenstichprobe"
+        coverage_text = f"Mobilfunk (4G/5G, Outdoor-Schätzung, {scope}): {percentages}"
+    else:
+        coverage_text = "Mobilfunkdaten für diese Verbindung nicht verfügbar"
+    return f"  {warning_text}. {coverage_text}."
+
+
 # ---- Werkzeuge --------------------------------------------------------------------------------
 
 
@@ -254,7 +347,7 @@ async def search_ground(
     destination_station: StationSelection | None = None,
     transport_mode: GroundTransportMode = "all",
 ) -> CallToolResult:
-    """Bodenverbindungen vergleichen: Deutsche Bahn, Nahverkehr, FlixBus und FlixTrain, mit Preisen.
+    """Bodenverbindungen mit Preisen, aktuellen amtlichen Warnungen und Mobilfunkabdeckung vergleichen.
 
     Args:
         origin: Start, zum Beispiel "Leipzig Hbf".
@@ -316,14 +409,19 @@ async def search_ground(
     connections = connections[: max(1, min(int(limit), 20))]
     notice_board = {"departures": [leg for connection in connections for leg in connection.get("legs", [])]}
     when = datetime.fromisoformat(f"{date}T{departure_after}:00").replace(tzinfo=TZ)
-    notice_info = await _normal_notice_info(origin, request.origin_station, when, 120, request.transport_mode, notice_board)
+    notice_info, route_contexts = await asyncio.gather(
+        _normal_notice_info(origin, request.origin_station, when, 120, request.transport_mode, notice_board),
+        _ground_route_context(connections),
+    )
     if not connections:
         return _text(f"Keine Verbindungen von {origin} nach {destination} am {date} ab {departure_after} gefunden.\n" + "\n".join(render_notice_lines(notice_info)),
                      {"connections": [], **notice_info, "search": {"date": date, "departure_after": departure_after, "timezone": str(TZ)}})
     refs = _remember(connections)
-    lines = [f"{len(connections)} Verbindungen {origin} → {destination} am {date} ab {departure_after} ({TZ}):"] + [_connection_line(r, c) for r, c in zip(refs, connections, strict=True)]
+    lines = [f"{len(connections)} Verbindungen {origin} → {destination} am {date} ab {departure_after} ({TZ}):"]
+    for ref, connection, context in zip(refs, connections, route_contexts, strict=True):
+        lines.extend((_connection_line(ref, connection), _ground_context_line(context)))
     lines.extend(render_notice_lines(notice_info))
-    lines.append("Mit der ref in Klammern gibt es mehr: mobile_coverage, travel_warnings, delay_history.")
+    lines.append("Mit der ref in Klammern gibt es Detailabfragen: mobile_coverage, travel_warnings, delay_history.")
     connection_fields = (
         "provider", "type", "origin", "destination", "departure", "arrival",
         "duration_minutes", "transfers", "price", "currency", "offer_url",
@@ -340,8 +438,9 @@ async def search_ground(
                 **{key: connection.get(key) for key in connection_fields},
                 "operators": list(dict.fromkeys(name for name in _ride_operators(connection) if name)),
                 **{key: connection[key] for key in ticket_fields if key in connection},
+                **context,
             }
-            for ref, connection in zip(refs, connections, strict=True)
+            for ref, connection, context in zip(refs, connections, route_contexts, strict=True)
         ],
     })
 

@@ -94,6 +94,8 @@ Warnings never alter connections, ranking, or prices and cannot trigger automati
 
 Traviorel serves Streamable HTTP MCP at `/mcp`. It provides travel search, live delays, price history, warnings, and station lookup as readable text and structured data. It cannot book travel; `watch_route` and `stop_watching` only change the local route watch list.
 
+`search_ground` includes official warnings and a mobile coverage summary for each connection. Official warnings are cached for five minutes by default. Successful mobile coverage analyses are reused for the same route for up to seven days. Coverage figures are outdoor estimates for sampled points along the route. Missing data is marked as unavailable. Use `travel_warnings` and `mobile_coverage` for details.
+
 `current_time` exposes the server clock with its time zone. `search_ground` accepts `date="today"` or `"heute"`; a search for today without a time starts now. Use `departure_in_minutes=60` for “in an hour” and let the server calculate the date and time.
 
 `next_departures` needs only `origin` and returns departures in all directions. An optional `destination` filters by actual journey routing, rather than assuming that a train's final destination names every intermediate stop. Responses distinguish scheduled and expected times, direction, platforms and cancellations.
