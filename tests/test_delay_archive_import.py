@@ -127,6 +127,7 @@ def test_index_bounds_stream_fallback_and_cleans_up(monkeypatch):
 
 def test_failed_archive_preserves_previous_index_and_does_not_stop_other_months(tmp_path, monkeypatch):
     monkeypatch.setenv("DELAY_INDEX_DB", str(tmp_path / "index.sqlite3"))
+    monkeypatch.setattr(delay_index, "ENABLED", True)
     monkeypatch.setattr(delay_index, "MONTHS", 2)
     monkeypatch.setattr(delay_index, "_state", {"running": True, "current": None, "done": [], "error": None})
     monkeypatch.setattr(delay_index, "_next_build", 0)
