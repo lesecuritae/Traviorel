@@ -75,7 +75,19 @@ def test_operator_rail_lines_are_indexed_without_bus_or_tram(tmp_path, monkeypat
         """, [str(archive)])
     monkeypatch.setattr(delay_index, "SOURCE_TEMPLATE", str(archive))
     monkeypatch.setattr(delay_index, "wanted_months", lambda: ["2026-10"])
+    connect = duckdb.connect
+    spill_dirs = []
+
+    def track_spill(*args, **kwargs):
+        config = kwargs["config"]
+        directory = Path(config["temp_directory"])
+        assert directory.is_dir() and config["max_temp_directory_size"] == "2GB"
+        spill_dirs.append(directory)
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(duckdb, "connect", track_spill)
     assert delay_index.build_month("2026-10") == 5
+    assert len(spill_dirs) == 1 and not spill_dirs[0].exists()
     for code, number in (("HLB", "1"), ("AG", "2"), ("STB", "4"), ("ICE", "7"), ("AKN", "8")):
         assert asyncio.run(delay_index.arrival_stats(code, number, "8003200"))["events"] == 1
     for code, number in (("STB", "3"), ("BUS", "5"), ("SBH", "6")):
