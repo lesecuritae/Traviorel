@@ -1027,6 +1027,7 @@ function normalizeDeparture(item, station) {
   return {
     trip_id: item.tripId || null, station_id: item.stop?.id || station.id,
     station: item.stop?.name || station.name, line: item.line.name || null,
+    train_number: item.line.fahrtNr != null ? String(item.line.fahrtNr) : null,
     product: item.line.product || null, operator: item.line.operator?.name || null,
     direction: item.direction || null, planned_departure: planned, expected_departure: expected,
     delay_minutes: delayMinutes(item.delay, item.when, item.plannedWhen),
@@ -1846,13 +1847,14 @@ async function runSelfTests() {
     }
     const parentBoard = normalizeDeparture({...boardRows[0], stop: {id: 'child', station: {id: 'start'}}}, {id: 'start', name: 'Start'});
     if (!parentBoard.station_match_verified) throw new Error('explicit parent station relation lost');
-    const noticeRow = {...boardRows[0], remarks: [{type: 'warning', text: 'Fixture bridge works', url: 'https://example.com/notice'}]};
+    const noticeRow = {...boardRows[0], line: {...boardRows[0].line, fahrtNr: 123}, remarks: [{type: 'warning', text: 'Fixture bridge works', url: 'https://example.com/notice'}]};
     if (normalizeDeparture(noticeRow, {id: 'start', name: 'Start'}).remarks[0]?.text !== 'Fixture bridge works') throw new Error('board notice lost');
     if (normalizeLeg({...noticeRow, origin: {id: 'start'}, destination: {id: 'end'}}).remarks[0]?.text !== 'Fixture bridge works') throw new Error('journey notice lost');
     clients.dbnav = {...makeClient('dbnav'), departures: async () => ({departures: [{...noticeRow, cancelled: true}]})};
     clients.db = {...makeClient('db'), departures: async () => {throw new Error('cancelled primary evidence replaced by fallback');}};
     const onlyCancelled = await searchDepartures({station: 'Start', when: boardWhen, duration_minutes: 90, limit: 8});
     if (onlyCancelled.cancelled_departures.length !== 1 || onlyCancelled.attempts.length !== 1) throw new Error('cancelled board lost');
+    if (onlyCancelled.cancelled_departures[0].train_number !== '123') throw new Error('cancelled board lost train number');
     if (onlyCancelled.source_window_minutes !== 60) throw new Error('dbnav window limit hidden');
     const cancelledBoard = normalizeDeparture({...boardRows[0], cancelled: true, when: null, delay: null}, {id: 'start', name: 'Start'});
     if (cancelledBoard.delay_minutes !== null) throw new Error('missing actual time fabricated a delay');

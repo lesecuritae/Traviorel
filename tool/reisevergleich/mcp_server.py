@@ -17,6 +17,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
+from httpx import HTTPError
 from pydantic import ValidationError
 
 from . import delay_index, price_history as prices
@@ -390,7 +391,7 @@ async def search_ground(
             departure_after=departure_after, deutschlandticket=deutschlandticket, include_flixbus=include_flix, include_flixtrain=include_flix,
             include_hotel=False, include_feeder=False,
             origin_station=origin_station, destination_station=destination_station,
-            transport_mode=transport_mode,
+            transport_mode=transport_mode, refresh_cache=date == now.date().isoformat(),
             # Without these the backend always selected/cut by its own defaults and prefer/limit
             # only re-sorted and truncated whatever came back - cheaper connections the default
             # ranking had already dropped never reached this tool at all.
@@ -437,6 +438,7 @@ async def search_ground(
                 "ref": ref,
                 **{key: connection.get(key) for key in connection_fields},
                 "operators": list(dict.fromkeys(name for name in _ride_operators(connection) if name)),
+                "cancelled": any(leg.get("cancelled") is True for leg in connection.get("legs") or [] if isinstance(leg, dict)),
                 **{key: connection[key] for key in ticket_fields if key in connection},
                 **context,
             }
@@ -618,6 +620,57 @@ def _live_window(departure: str) -> tuple[str, str]:
     return start.date().isoformat(), start.strftime("%H:%M")
 
 
+def _scheduled_instant(value: Any) -> datetime | None:
+    try:
+        planned = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return (planned if planned.tzinfo else planned.replace(tzinfo=TZ)).astimezone(timezone.utc)
+
+
+async def _boarding_cancellations(connection: dict[str, Any]) -> list[dict[str, Any]]:
+    if connection.get("provider") != "Deutsche Bahn":
+        return []
+
+    slots = asyncio.Semaphore(2)
+    deadline = asyncio.get_running_loop().time() + 15
+
+    async def check(leg: dict[str, Any]) -> dict[str, Any] | None:
+        station_id, trip_id, number = leg.get("origin_id"), leg.get("trip_id"), leg.get("train_number")
+        planned = _scheduled_instant(leg.get("departure"))
+        if not station_id or not leg.get("origin") or planned is None or not (trip_id or number):
+            return None
+        try:
+            async with asyncio.timeout_at(deadline), slots:
+                board = await db_departures({
+                    "station": leg["origin"], "station_id": str(station_id), "limit": 20,
+                    "when": (planned - timedelta(minutes=5)).isoformat(), "duration_minutes": 25,
+                })
+        except (HTTPError, RuntimeError, ValueError, TimeoutError):
+            return None
+        for row in board.get("cancelled_departures") or []:
+            if row.get("station_match_verified") is not True or row.get("cancelled") is not True:
+                continue
+            if _scheduled_instant(row.get("planned_departure")) != planned:
+                continue
+            if (trip_id and trip_id == row.get("trip_id")) or (number and str(row.get("train_number") or "") == str(number)):
+                return {
+                    "line": row.get("line") or leg.get("line_name") or leg.get("line"),
+                    "departure": leg["departure"],
+                    "origin": leg["origin"],
+                    "cancelled": True,
+                    "cancellation_scope": "boarding_stop",
+                    "source": "db_departures",
+                }
+        return None
+
+    results = await asyncio.gather(*(
+        check(leg) for leg in connection.get("legs") or [] if isinstance(leg, dict) and not leg.get("walking")
+        and leg.get("mode") not in {"walking", "walk", "foot", "bus", "tram"}
+    ))
+    return [row for row in results if row is not None]
+
+
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
 async def live_delays(ref: str) -> CallToolResult:
     """Aktuelle Verspätungen einer Bahnverbindung: je Zug Abfahrt und Ankunft (Plan und erwartet), Ausfall und Gleis. Fragt die Deutsche Bahn frisch ab;
@@ -636,11 +689,18 @@ async def live_delays(ref: str) -> CallToolResult:
         )
     except ValidationError:
         return _text("Diese Verbindung finde ich gerade nicht mehr bei der Bahn (Fahrt vorbei oder geändert). Bitte neu suchen.", {"legs": []})
+    cancelled = await _boarding_cancellations(connection)
+    if cancelled:
+        return _text("\n".join([
+            "Bestätigter Ausfall am Einstieg. Diese Verbindung ist wie geplant nicht nutzbar.",
+            *(f"- {row['line'] or 'Zug'} um {_hm(row['departure'])} ab {row['origin']}: Halt fällt aus." for row in cancelled),
+        ]), {"legs": cancelled})
+
     fresh = [c for c in _find_connections(await search(request)) if c.get("provider") == connection.get("provider")]
     numbers = [str(leg.get("train_number")) for leg in connection.get("legs") or [] if isinstance(leg, dict) and leg.get("train_number")]
     match = next((c for c in fresh if [str(leg.get("train_number")) for leg in c.get("legs") or [] if isinstance(leg, dict) and leg.get("train_number")] == numbers and c.get("departure") == connection.get("departure")), None)
     if match is None:
-        return _text("Diese Verbindung finde ich gerade nicht mehr bei der Bahn (Fahrt vorbei oder geändert). Bitte neu suchen.", {"legs": []})
+        return _text("Diese Verbindung finde ich gerade nicht mehr bei der Bahn. Ein Ausfall ist nicht bestätigt. Bitte neu suchen.", {"legs": []})
     rows, lines = [], [f"Aktuell {match.get('origin')} → {match.get('destination')}:"]
     for leg in [leg for leg in match.get("legs") or [] if isinstance(leg, dict) and leg.get("mode") != "walking"]:
         dep, arr = leg.get("departure_delay_minutes"), leg.get("arrival_delay_minutes")

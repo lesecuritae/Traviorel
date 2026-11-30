@@ -314,6 +314,7 @@ def compact_route(route: dict[str, Any], *, include_legs: bool = True) -> dict[s
                 key: value for key, value in {
                     "mode": leg.get("mode") or leg.get("type"),
                     "line": leg.get("line"),
+                    "trip_id": leg.get("trip_id"),
                     "line_name": leg.get("line_name"),
                     "train_number": leg.get("train_number") or leg.get("fahrt_nr"),
                     "train_type": leg.get("train_type"),
