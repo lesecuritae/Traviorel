@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -19,6 +20,7 @@ _stats_var: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextV
 _refresh_var: contextvars.ContextVar[bool] = contextvars.ContextVar("reise_cache_refresh", default=False)
 _refreshed_keys_var: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar("reise_cache_refreshed_keys", default=None)
 _locks = KeyedAsyncLocks()
+_journal_mode_lock = threading.Lock()
 
 
 def _json(value: Any) -> str:
@@ -47,7 +49,9 @@ def _db_path() -> Path:
 
 def _connect() -> sqlite3.Connection:
     db = sqlite3.connect(_db_path(), timeout=10)
-    db.execute("PRAGMA journal_mode=WAL")
+    # Concurrent first opens can race the transition to WAL, even with a busy timeout.
+    with _journal_mode_lock:
+        db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=NORMAL")
     db.execute("PRAGMA busy_timeout=10000")
     db.execute("""
