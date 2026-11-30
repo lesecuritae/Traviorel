@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 _tmp = Path(tempfile.mkdtemp())
 os.environ["DELAY_INDEX_DB"] = str(_tmp / "delay-index.sqlite3")
 os.environ["DELAY_INDEX_SOURCE"] = str(_tmp / "data-{month}.parquet")
-os.environ["DELAY_INDEX_MONTHS"] = "2"
+os.environ["DELAY_INDEX_MONTHS"] = "1"
 os.environ["DB_CFFI_TOKEN"] = "test"
 
 import duckdb  # noqa: E402
@@ -17,7 +17,7 @@ from reisevergleich import delay_index, mcp_server  # noqa: E402
 
 # Bei gemeinsamem Lauf (pytest) sind die Module schon geladen: Werte deshalb direkt setzen.
 delay_index.ENABLED = True
-delay_index.MONTHS = 2
+delay_index.MONTHS = 1
 delay_index.SOURCE_TEMPLATE = str(_tmp / "data-{month}.parquet")
 delay_index._state.update(running=False, current=None, done=[], error=None)
 

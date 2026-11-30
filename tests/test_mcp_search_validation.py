@@ -179,3 +179,27 @@ def test_ground_price_applies_pass_only_to_matched_connections(monkeypatch, has_
         assert second["price"] == 23.10
         assert "zusätzlich" not in result.content[0].text
     assert covered["price"] == 23.10
+
+
+def test_ground_connection_labels_operator_and_retains_data_source(monkeypatch):
+    freeze(monkeypatch)
+
+    async def search(request):
+        return {"connections": [{
+            "provider": "Deutsche Bahn", "type": "train", "price": 13, "currency": "EUR",
+            "departure": "2030-09-15T09:21+02:00", "arrival": "2030-09-15T09:50+02:00",
+            "legs": [{"mode": "train", "line": "RE8", "operator": "Ostdeutsche Eisenbahn GmbH"},
+                     {"mode": "walk"}],
+        }]}
+
+    async def notices(*args):
+        return {}
+
+    monkeypatch.setattr(mcp_server, "search", search)
+    monkeypatch.setattr(mcp_server, "_normal_notice_info", notices)
+    result = asyncio.run(mcp_server.search_ground("Wismar", "Schwerin Hbf", date="2030-09-15"))
+    assert "Ostdeutsche Eisenbahn GmbH RE8" in result.content[0].text
+    assert "Deutsche Bahn RE8" not in result.content[0].text
+    connection = result.structured_content["connections"][0]
+    assert connection["operators"] == ["Ostdeutsche Eisenbahn GmbH"]
+    assert connection["provider"] == "Deutsche Bahn"

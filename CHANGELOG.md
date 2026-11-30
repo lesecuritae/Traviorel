@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.11 - 2026-11-30
+
+- MCP-Reisesuchen und historische Auskünfte nennen den tatsächlichen Betreiber aus den Fahrplandaten. Die Datenquelle bleibt in den strukturierten Ergebnissen separat erhalten.
+- Der Verspätungsindex gibt bei ausreichender Stichprobe die jüngsten drei archivierten Monate aus. Bei weniger als 30 Beobachtungen berücksichtigt er zusätzlich passende ältere Daten innerhalb des konfigurierten Zeitraums.
+
 ## 0.3.10 - 2026-11-30
 
 - Der Import großer Verspätungsarchive nutzt ein beschreibbares temporäres Verzeichnis für DuckDB und räumt es nach dem Import wieder auf.

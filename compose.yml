@@ -28,7 +28,7 @@ services:
     container_name: traviorel-db-api
     environment:
       PORT: "3001"
-      USER_AGENT: traviorel/0.3.10
+      USER_AGENT: traviorel/0.3.11
       DB_CFFI_BRIDGE_URL: http://app:8000/internal/db-cffi/request
       DB_CFFI_TOKEN: "${DB_CFFI_TOKEN:-}"
       DB_CFFI_TOKEN_FILE: /run/traviorel-secrets/db_cffi_token
@@ -73,6 +73,7 @@ services:
       DB_CFFI_TOKEN_FILE: /run/traviorel-secrets/db_cffi_token
       REISE_CACHE_DB: /var/lib/reisevergleich/cache.sqlite3
       HISTORY_ENABLED: "${HISTORY_ENABLED:-true}"
+      DELAY_INDEX_MONTHS: "${DELAY_INDEX_MONTHS:-3}"
       HISTORY_CACHE_DIR: "${HISTORY_CACHE_DIR:-/var/lib/reisevergleich/history}"
       HISTORY_CACHE_MAX_GB: "${HISTORY_CACHE_MAX_GB:-5}"
       HISTORY_REMOTE_TIMEOUT: "${HISTORY_REMOTE_TIMEOUT:-60}"
