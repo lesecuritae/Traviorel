@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.9 - 2026-11-30
+
+- Verspätungsarchive werden im Hintergrund aktualisiert. Schlägt der direkte Zugriff fehl, kann Traviorel das Monatsarchiv per Streaming lokal aufbereiten. Vorhandene Ergebnisse bleiben bei einem fehlgeschlagenen Import verfügbar.
+- Der Detailimport verarbeitet getrennte Ankunfts- und Abfahrtsausfälle. Der Bahnindex berücksichtigt Zugbetreiber anhand der Bahnlinie im Archiv. Der MCP nennt Zeitraum und Stichprobe pro Zug und Halt.
+
 ## 0.3.8 - 2026-11-29
 
 - Der MCP zeigt für als abgedeckt erkannte Verbindungen mit Deutschlandticket die Zusatzkosten an und sortiert danach. Der Einzelpreis bleibt separat verfügbar.
