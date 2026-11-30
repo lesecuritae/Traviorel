@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10 - 2026-11-30
+
+- Der Import großer Verspätungsarchive nutzt ein beschreibbares temporäres Verzeichnis für DuckDB und räumt es nach dem Import wieder auf.
+
 ## 0.3.9 - 2026-11-30
 
 - Verspätungsarchive werden im Hintergrund aktualisiert. Schlägt der direkte Zugriff fehl, kann Traviorel das Monatsarchiv per Streaming lokal aufbereiten. Vorhandene Ergebnisse bleiben bei einem fehlgeschlagenen Import verfügbar.
