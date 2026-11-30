@@ -8,7 +8,7 @@
 
 Rail, the Deutschlandticket, split tickets, FlixTrain, FlixBus, flights, airport feeders, transfers, and accommodation are combined into a single itinerary. Traviorel does not merely look for a low price somewhere. Every part of the journey must fit together both chronologically and logically.
 
-Current version: **0.3.11**
+Current version: **0.3.12**
 
 Traviorel does not sell or book anything itself. If a provider supplies a usable offer link, it can be opened directly from the result. Where no direct link is available, Traviorel offers a suitable manual cross-check, for example with Deutsche Bahn, Google Flights, Google Hotels, or Google Maps. Price and availability must always be verified with the actual provider.
 
@@ -93,6 +93,10 @@ Warnings never alter connections, ranking, or prices and cannot trigger automati
 ## MCP server for AI assistants
 
 Traviorel serves Streamable HTTP MCP at `/mcp`. It provides travel search, live delays, price history, warnings, and station lookup as readable text and structured data. It cannot book travel; `watch_route` and `stop_watching` only change the local route watch list.
+
+`search_ground` includes official warnings and a mobile coverage summary for each connection. Official warnings are cached for five minutes by default. Successful mobile coverage analyses are reused for the same route for up to seven days. Coverage figures are outdoor estimates for sampled points along the route. Missing data is marked as unavailable. Use `travel_warnings` and `mobile_coverage` for details.
+
+`search_ground` fetches fresh data for ground trips departing today. For DB connections, `live_delays` checks the boarding stops for the exact train, which can confirm a reported stop cancellation even if the connection disappears from search results.
 
 `current_time` exposes the server clock with its time zone. `search_ground` accepts `date="today"` or `"heute"`; a search for today without a time starts now. Use `departure_in_minutes=60` for “in an hour” and let the server calculate the date and time.
 

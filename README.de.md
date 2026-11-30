@@ -8,7 +8,7 @@
 
 Bahn, Deutschlandticket, Split-Tickets, FlixTrain, FlixBus, Flüge, Flughafenzubringer, Transfers und Unterkünfte landen in einer gemeinsamen Planung. Traviorel schaut dabei nicht nur, ob irgendwo ein günstiger Preis auftaucht. Die einzelnen Teile müssen zeitlich und logisch zusammenpassen.
 
-Aktuelle Version: **0.3.11**
+Aktuelle Version: **0.3.12**
 
 Traviorel verkauft und bucht selbst nichts. Wenn ein Provider einen brauchbaren Angebotslink liefert, kann er direkt aus dem Ergebnis geöffnet werden. Wo kein direkter Link vorhanden ist, gibt es an passenden Stellen einen manuellen Gegencheck, etwa bei der Deutschen Bahn, Google Flights, Google Hotels oder Google Maps. Preis und Verfügbarkeit werden beim eigentlichen Anbieter noch einmal geprüft.
 
@@ -109,6 +109,10 @@ Traviorel bringt unter `/mcp` (Streamable HTTP) einen MCP-Server mit. Ein Assist
 | `price_history` | wie sich der Preis einer Strecke entwickelt hat (Verlauf einer Fahrt oder Übersicht nach Vorlauf) |
 | `watch_route`, `list_watched_routes`, `stop_watching` | bis zu 5 Bodenstrecken täglich beobachten, damit der Preisverlauf wächst |
 | `find_station` | Bahnhöfe und Haltestellen zu einem Namen |
+
+`search_ground` liefert amtliche Warnungen und eine Mobilfunkübersicht direkt je Verbindung. Amtliche Warnungen werden standardmäßig fünf Minuten zwischengespeichert. Erfolgreiche Mobilfunkanalysen werden für die gleiche Strecke bis zu sieben Tage wiederverwendet. Die Mobilfunkwerte sind Outdoor-Schätzungen für Stichproben entlang der Strecke. Fehlende Daten werden als nicht verfügbar markiert. Die separaten Werkzeuge `travel_warnings` und `mobile_coverage` liefern bei Bedarf Details.
+
+`search_ground` fragt Bodenverbindungen für heute frisch ab. `live_delays` prüft bei DB-Verbindungen die Einstiegshalte für die konkrete Fahrt und kann so einen gemeldeten Haltausfall auch bei einer aus der Suche verschwundenen Verbindung bestätigen.
 
 `search_ground` versteht `date="heute"` und verwendet ohne Uhrzeit für heute die aktuelle Serverzeit. Für „in einer Stunde“ wird `departure_in_minutes=60` gesetzt; der Server berechnet auch den Datumswechsel. `current_time` gibt die maßgebliche Serverzeit mit Zeitzone zurück.
 

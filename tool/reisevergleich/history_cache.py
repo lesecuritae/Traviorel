@@ -296,7 +296,7 @@ def download_archive_month(url: str, directory: Path, *, max_bytes: int = MAX_AR
     try:
         response = curl_requests.get(
             url,
-            headers={"User-Agent": "Traviorel/0.3.11"},
+            headers={"User-Agent": "Traviorel/0.3.12"},
             impersonate="firefox",
             timeout=HISTORY_REMOTE_TIMEOUT,
             allow_redirects=True,
