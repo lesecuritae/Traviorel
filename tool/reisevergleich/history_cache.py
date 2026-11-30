@@ -26,6 +26,9 @@ from .config import (
 SOURCE = "piebro/deutsche-bahn-data"
 DETAIL_SCHEMA = 2
 MAX_ARCHIVE_BYTES = 1024 ** 3
+STANDARD_RAIL_TYPES = ("ICE", "IC", "EC", "ECE", "RE", "RB", "S", "IRE", "NJ", "RJ", "RJX", "FLX", "TGV", "EN", "REX")
+NON_RAIL_CODES = ("BUS", "SEV", "BSV", "BVS", "BV", "EV", "EVS", "TRAM", "SUBWAY", "FERRY", "U")
+ARCHIVE_LINE_PATTERN = r"^(ICE|IC|EC|ECE|IRE|REX|RE|RB|RS|S|NJ|RJX|RJ|FLX|TGV|EN|MEX|FEX|HBX|A|RT)\s*[0-9]"
 DETAIL_COLUMNS = (
     "id", "station_name", "xml_station_name", "eva", "train_number", "line_number",
     "final_destination_station", "time", "arrival_is_canceled", "departure_is_canceled", "train_type", "train_line_ride_id",
@@ -232,6 +235,19 @@ def _quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def archive_rail_condition(columns: set[str]) -> str:
+    """Rail categories and operator rows that have a recognisable rail line."""
+    kind = "upper(trim(cast(train_type AS VARCHAR)))"
+    line = "upper(trim(cast(line_number AS VARCHAR)))" if "line_number" in columns else "''"
+    standard = ",".join(_quote(value) for value in STANDARD_RAIL_TYPES)
+    excluded = ",".join(_quote(value) for value in NON_RAIL_CODES)
+    return (
+        f"regexp_full_match({kind}, '[A-Z][A-Z0-9-]{{0,15}}') AND {kind} NOT IN ({excluded}) "
+        f"AND NOT regexp_matches(coalesce({line}, ''), '^(SEV|BSV|BUS|EVS?)([^A-Z]|$)') "
+        f"AND ({kind} IN ({standard}) OR regexp_matches({line}, {_quote(ARCHIVE_LINE_PATTERN)}))"
+    )
+
+
 def valid_parquet(path: Path) -> tuple[bool, int]:
     if not path.is_file() or path.is_symlink() or path.stat().st_size <= 8:
         return False, 0
@@ -263,8 +279,9 @@ def _copy_filtered(source: str, target: Path, spec: DetailSpec) -> int:
             for name in DETAIL_COLUMNS
         )
         con.execute(
-            f"COPY (SELECT {columns} FROM read_parquet(?) WHERE upper(trim(cast(train_type AS VARCHAR)))=? AND trim(cast(train_number AS VARCHAR))=?) TO {_quote(str(target))} (FORMAT PARQUET, COMPRESSION ZSTD)",
-            [source, spec.train_type, spec.train_number],
+            f"COPY (SELECT {columns} FROM read_parquet(?) WHERE upper(trim(cast(train_type AS VARCHAR)))=? AND trim(cast(train_number AS VARCHAR))=? "
+            f"AND {archive_rail_condition(names)}) TO {_quote(str(target))} (FORMAT PARQUET, COMPRESSION ZSTD)",
+            [source, spec.train_type.upper(), spec.train_number],
         )
         return int(con.execute("SELECT count(*) FROM read_parquet(?)", [str(target)]).fetchone()[0])
     finally:

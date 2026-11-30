@@ -24,7 +24,7 @@ def test_archive_detail_and_index_support_both_archive_schemas(tmp_path, monkeyp
         for pos, eva in enumerate(("8003200", "8006226"), 1):
             row = {
                 "id": f"123-2610301003-{pos}", "train_type": "NX", "train_number": "26714",
-                "eva": eva, "train_line_station_num": pos,
+                "eva": eva, "train_line_station_num": pos, "line_number": "RE11",
                 "arrival_planned_time": "2026-10-30 11:00:00",
                 "arrival_change_time": "2026-10-30 11:02:00" if pos == 1 else None,
                 "departure_planned_time": "2026-10-30 10:03:00",
@@ -58,6 +58,35 @@ def test_archive_detail_and_index_support_both_archive_schemas(tmp_path, monkeyp
     stats = asyncio.run(delay_index.arrival_stats("NX", "26714", "8006226"))
     assert stats["events"] == (1 if legacy else 2)
     assert stats["cancelled_percent"] == (100.0 if legacy else 50.0)
+
+
+def test_operator_rail_lines_are_indexed_without_bus_or_tram(tmp_path, monkeypatch):
+    monkeypatch.setenv("DELAY_INDEX_DB", str(tmp_path / "index.sqlite3"))
+    archive = tmp_path / "archive.parquet"
+    with duckdb.connect() as con:
+        con.execute("""
+            COPY (SELECT kind AS train_type, number AS train_number, line AS line_number,
+                '8003200' AS eva, TIMESTAMP '2026-10-01 10:00' AS arrival_planned_time,
+                TIMESTAMP '2026-10-01 10:03' AS arrival_change_time, false AS arrival_is_canceled
+                FROM (VALUES ('HLB','1','RB 45'), ('ag','2','RE1'), ('stb','3','STB'),
+                    ('STB','4','RB 41'), ('Bus','5','RE1'), ('SBH','6','SEV'),
+                    ('ICE','7',NULL), ('AKN','8','A 2')) AS v(kind, number, line))
+            TO ? (FORMAT PARQUET)
+        """, [str(archive)])
+    monkeypatch.setattr(delay_index, "SOURCE_TEMPLATE", str(archive))
+    monkeypatch.setattr(delay_index, "wanted_months", lambda: ["2026-10"])
+    assert delay_index.build_month("2026-10") == 5
+    for code, number in (("HLB", "1"), ("AG", "2"), ("STB", "4"), ("ICE", "7"), ("AKN", "8")):
+        assert asyncio.run(delay_index.arrival_stats(code, number, "8003200"))["events"] == 1
+    for code, number in (("STB", "3"), ("BUS", "5"), ("SBH", "6")):
+        assert asyncio.run(delay_index.arrival_stats(code, number, "8003200")) is None
+    assert history.archive_arrival_identity({
+        "mode": "tram", "train_type": "STB", "train_number": "4", "destination_id": "8003200",
+    }) is None
+    assert history.archive_arrival_identity({
+        "mode": "train", "train_type": "regional", "train_number": "4", "destination_id": "8003200",
+        "line": "RB41",
+    }) == ("RB", "4", "8003200")
 
 
 def test_index_bounds_stream_fallback_and_cleans_up(monkeypatch):

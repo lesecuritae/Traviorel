@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import HISTORY_CACHE_DIR, TZ
-from .history_cache import MAX_ARCHIVE_BYTES, download_archive_month
+from .history_cache import MAX_ARCHIVE_BYTES, archive_rail_condition, download_archive_month
 
 LOG = logging.getLogger(__name__)
 
@@ -34,8 +34,7 @@ SOURCE_TEMPLATE = os.environ.get(
 TREE_URL = f"https://huggingface.co/api/datasets/{DATASET}/tree/main/monthly_processed_data"
 MONTHS = min(max(int(os.environ.get("DELAY_INDEX_MONTHS", "3")), 1), 12)
 ENABLED = os.environ.get("DELAY_INDEX", "1").strip().lower() not in {"0", "false", "no", "off"}
-RAIL_TYPES = ("ICE", "IC", "EC", "ECE", "RE", "RB", "S", "IRE", "NJ", "RJ", "RJX", "FLX", "TGV", "NX")
-INDEX_REVISION = 2
+INDEX_REVISION = 3
 INITIAL_REFRESH_DELAY = 60
 REFRESH_INTERVAL = 86400
 RETRY_INTERVAL = 900
@@ -97,7 +96,6 @@ def _available_months() -> set[str] | None:
 def _aggregate_parquet(source: str) -> list[tuple]:
     import duckdb
 
-    types = ", ".join(f"'{value}'" for value in RAIL_TYPES)
     con = duckdb.connect()
     try:
         if source.startswith(("https://", "hf://")):
@@ -112,13 +110,14 @@ def _aggregate_parquet(source: str) -> list[tuple]:
         )
         return con.execute(
             f"""
-            SELECT train_type, train_number, ltrim(eva, '0') AS eva,
+            SELECT upper(trim(train_type)), trim(train_number), ltrim(eva, '0') AS eva,
                    count(*) AS n,
                    sum(CASE WHEN coalesce({canceled}, false) THEN 1 ELSE 0 END) AS cancelled,
                    sum(CASE WHEN NOT coalesce({canceled}, false) THEN date_diff('second', arrival_planned_time, arrival_change_time) / 60.0 ELSE 0 END) AS sum_delay,
                    {counts}
             FROM read_parquet(?)
-            WHERE train_type IN ({types}) AND arrival_planned_time IS NOT NULL
+            WHERE {archive_rail_condition(columns)} AND trim(train_number) <> '' AND trim(eva) <> ''
+                AND arrival_planned_time IS NOT NULL
                 AND (arrival_change_time IS NOT NULL OR {canceled} IS TRUE)
             GROUP BY 1, 2, 3
             """,

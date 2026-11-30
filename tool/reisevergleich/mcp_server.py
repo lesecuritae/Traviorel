@@ -23,6 +23,7 @@ from .config import APP_VERSION, TZ
 from .coverage import analyze_route
 from .models import DepartureRequest, HotelRequest, PriceCalendarRequest, StationSelection, TripRequest
 from .ground_transport import GroundTransportMode
+from .history import archive_arrival_identity
 from .db import db_departures
 from .service import price_calendar, search
 from .provider_cache import hotel_search as search_hotel_provider
@@ -581,7 +582,10 @@ async def delay_history(ref: str) -> CallToolResult:
         ref: Nummer einer Verbindung aus search_ground.
     """
     connection = _connection(ref)
-    legs = [leg for leg in connection.get("legs") or [] if isinstance(leg, dict) and leg.get("mode") == "train" and leg.get("train_type") and leg.get("train_number")]
+    legs = [
+        (leg, identity) for leg in connection.get("legs") or []
+        if isinstance(leg, dict) and (identity := archive_arrival_identity(leg))
+    ]
     if not legs:
         return _text("Für diese Verbindung gibt es keine Verspätungsdaten (nur Züge der Deutschen Bahn und ihrer Partner).", {"legs": []})
     state = delay_index.request_build()
@@ -594,9 +598,13 @@ async def delay_history(ref: str) -> CallToolResult:
             return _text("Der Abruf der Verspätungsarchive ist fehlgeschlagen und wird später erneut versucht.", {"index": state})
         return _text("Es sind noch keine Monatsarchive im Verspätungsindex verfügbar.", {"index": state})
     rows = []
-    for leg in legs:
-        stats = await delay_index.arrival_stats(leg["train_type"], leg["train_number"], leg.get("destination_id") or "")
-        rows.append({"train": f"{leg['train_type']} {leg['train_number']}", "to": leg.get("destination"), "arrival": leg.get("arrival"), "stats": stats, "leg": leg})
+    for leg, (train_type, number, eva) in legs:
+        stats = await delay_index.arrival_stats(train_type, number, eva)
+        train = f"{train_type} {number}"
+        line = leg.get("line_name") or leg.get("line")
+        if isinstance(line, str) and line.strip() and line.strip().casefold() != train.casefold():
+            train = f"{line.strip()} ({number})"
+        rows.append({"train": train, "to": leg.get("destination"), "arrival": leg.get("arrival"), "stats": stats, "leg": leg})
     lines = [f"Historische Pünktlichkeit ({', '.join(state['built_months'][::-1]) or 'Index wird aufgebaut'}):"]
     for row in rows:
         st = row["stats"]
