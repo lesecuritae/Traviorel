@@ -39,6 +39,7 @@ INSTRUCTIONS = (
     "liefern mobile_coverage (Mobilfunk entlang der Strecke), travel_warnings (amtliche Warnungen) und "
     "delay_history (wie pünktlich die Verbindung historisch war) weitere Angaben. Traviorel bucht nichts; Preise "
     "sind Richtwerte und müssen beim Anbieter bestätigt werden. "
+    "Bei Verbindungen bezeichnet provider die Datenquelle. Nenne als Betreiber die Werte aus operators, sofern vorhanden. "
     "current_time liefert aktuelles Datum und Uhrzeit vom Server. Für heute kann date='heute' gesetzt werden. "
     "Für 'in einer Stunde' departure_in_minutes=60 verwenden und date/departure_after weglassen; "
     "der Server berechnet Datum und Uhrzeit. Bei search_ground mit unsicheren Haltestellen find_station nutzen und deren "
@@ -144,19 +145,40 @@ def _find_connections(result: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+def _leg_operator(leg: dict[str, Any]) -> str | None:
+    operator = leg.get("operator")
+    if isinstance(operator, dict):
+        operator = operator.get("name")
+    if isinstance(operator, str):
+        return operator.strip() or None
+    return None
+
+
+def _ride_operators(connection: dict[str, Any]) -> list[str | None]:
+    return [
+        _leg_operator(leg) for leg in connection.get("legs") or []
+        if isinstance(leg, dict) and not leg.get("walking") and leg.get("mode") not in {"walking", "walk", "foot"}
+    ]
+
+
 def _connection_line(ref: str, connection: dict[str, Any]) -> str:
     legs = [leg for leg in connection.get("legs") or [] if isinstance(leg, dict)]
     provider = str(connection.get("provider") or "")
     names = [str(leg.get("line_name") or leg.get("line") or leg.get("train_type") or "") for leg in legs if leg.get("mode") not in {"walking", "walk"}]
     lines = ", ".join(dict.fromkeys(name for name in names if name and len(name) <= 24 and "'" not in name)) if provider in {"Deutsche Bahn", "Transitous"} else ""
     lines = lines or ("Bus" if connection.get("type") == "bus" else "Zug" if connection.get("type") == "train" else "")
+    operators = _ride_operators(connection)
+    known = ", ".join(dict.fromkeys(name for name in operators if name))
+    operator_label = known if known and all(operators) else provider
+    if known and not all(operators):
+        operator_label += f" (Betreiber u. a. {known})"
     live = _live_summary(connection)
     price = _euro(connection["price"]) if connection.get("price") is not None else "Preis offen"
     if connection.get("price_semantics") == "deutschlandticket_additional_cost":
         price += " zusätzlich (voraussichtlich vom Deutschlandticket abgedeckt)"
     note = f" – {connection['price_note']}" if connection.get("price_note") and connection.get("price") is None else ""
     return (
-        f"- [{ref}] {connection.get('provider', '')} {lines}: {_hm(connection.get('departure'))} → {_hm(connection.get('arrival'))} "
+        f"- [{ref}] {operator_label} {lines}: {_hm(connection.get('departure'))} → {_hm(connection.get('arrival'))} "
         f"({_duration(connection.get('duration_minutes'))}, {connection.get('transfers', 0)} Umstiege), {price}{note}{live}"
     )
 
@@ -316,6 +338,7 @@ async def search_ground(
             {
                 "ref": ref,
                 **{key: connection.get(key) for key in connection_fields},
+                "operators": list(dict.fromkeys(name for name in _ride_operators(connection) if name)),
                 **{key: connection[key] for key in ticket_fields if key in connection},
             }
             for ref, connection in zip(refs, connections, strict=True)
@@ -604,20 +627,24 @@ async def delay_history(ref: str) -> CallToolResult:
         line = leg.get("line_name") or leg.get("line")
         if isinstance(line, str) and line.strip() and line.strip().casefold() != train.casefold():
             train = f"{line.strip()} ({number})"
-        rows.append({"train": train, "to": leg.get("destination"), "arrival": leg.get("arrival"), "stats": stats, "leg": leg})
+        rows.append({"train": train, "operator": _leg_operator(leg), "to": leg.get("destination"),
+                     "arrival": leg.get("arrival"), "stats": stats, "leg": leg})
     lines = [f"Historische Pünktlichkeit ({', '.join(state['built_months'][::-1]) or 'Index wird aufgebaut'}):"]
     for row in rows:
         st = row["stats"]
+        train = f"{row['train']} ({row['operator']})" if row["operator"] else row["train"]
         if not st:
-            lines.append(f"- {row['train']} → {row['to']}: keine Daten für diesen Halt.")
+            lines.append(f"- {train} → {row['to']}: keine Daten für diesen Halt.")
             continue
         period = " bis ".join(dict.fromkeys(st["months"]))
         sample = f"{st['events']} Halte, {period}"
+        if st.get("sample_window_expanded"):
+            sample += ", erweiterter Zeitraum"
         if "ran" not in st:
-            lines.append(f"- {row['train']} → {row['to']}: 100 % Ausfälle (Grundlage: {sample}).")
+            lines.append(f"- {train} → {row['to']}: 100 % Ausfälle (Grundlage: {sample}).")
             continue
         lines.append(
-            f"- {row['train']} → {row['to']}: {st['on_time_5_percent']} % höchstens 5 min, {st['on_time_10_percent']} % höchstens 10 min, "
+            f"- {train} → {row['to']}: {st['on_time_5_percent']} % höchstens 5 min, {st['on_time_10_percent']} % höchstens 10 min, "
             f"{st['within_30_percent']} % höchstens 30 min verspätet; Ø {str(st['average_delay_minutes']).replace('.', ',')} min; "
             f"{str(st['cancelled_percent']).replace('.', ',')} % Ausfälle (Grundlage: {sample})."
         )

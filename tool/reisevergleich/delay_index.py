@@ -33,6 +33,8 @@ SOURCE_TEMPLATE = os.environ.get(
 )
 TREE_URL = f"https://huggingface.co/api/datasets/{DATASET}/tree/main/monthly_processed_data"
 MONTHS = min(max(int(os.environ.get("DELAY_INDEX_MONTHS", "3")), 1), 12)
+RECENT_MONTHS = 3
+MIN_RECENT_OBSERVATIONS = 30
 ENABLED = os.environ.get("DELAY_INDEX", "1").strip().lower() not in {"0", "false", "no", "off"}
 INDEX_REVISION = 3
 INITIAL_REFRESH_DELAY = 60
@@ -231,24 +233,37 @@ def status() -> dict[str, Any]:
 
 def _stats_query(train_type: str, train_number: str, eva: str) -> dict[str, Any] | None:
     sums = ", ".join(f"sum(c{t})" for t in THRESHOLDS)
+    sql = (
+        f"SELECT sum(n), sum(cancelled), sum(sum_delay), min(month), max(month), {sums} FROM stats "
+        "WHERE train_type = ? AND train_number = ? AND eva = ? AND month >= ?"
+    )
+    key = (str(train_type).upper(), str(train_number).strip(), str(eva).strip().lstrip("0"))
     with _connect() as db:
-        row = db.execute(
-            f"SELECT sum(n), sum(cancelled), sum(sum_delay), min(month), max(month), {sums} FROM stats "
-            "WHERE train_type = ? AND train_number = ? AND eva = ?",
-            (str(train_type).upper(), str(train_number).strip(), str(eva).strip().lstrip("0")),
-        ).fetchone()
-    if not row or not row[0]:
+        db.execute("BEGIN")
+        months = [month for (month,) in db.execute("SELECT month FROM months ORDER BY month DESC LIMIT ?", (MONTHS,))]
+        if not months:
+            return None
+        recent = months[:RECENT_MONTHS]
+        row = db.execute(sql, (*key, recent[-1])).fetchone()
+        expanded = False
+        if (row[0] or 0) < MIN_RECENT_OBSERVATIONS and len(months) > len(recent):
+            longer = db.execute(sql, (*key, months[-1])).fetchone()
+            if (longer[0] or 0) > (row[0] or 0):
+                row = longer
+                expanded = True
+    if not row[0]:
         return None
     n, cancelled, sum_delay, first, last, *counts = row
+    sample = {"events": int(n), "months": [first, last], "sample_window_expanded": expanded}
     ran = n - cancelled
     if ran <= 0:
-        return {"events": n, "cancelled_percent": 100.0, "months": [first, last]}
+        return {**sample, "cancelled_percent": 100.0}
     by_threshold = dict(zip(THRESHOLDS, counts, strict=True))
     return {
-        "events": int(n), "ran": int(ran), "cancelled": int(cancelled), "cancelled_percent": round(100 * cancelled / n, 1),
+        **sample, "ran": int(ran), "cancelled": int(cancelled), "cancelled_percent": round(100 * cancelled / n, 1),
         "average_delay_minutes": round(sum_delay / ran, 1),
         "on_time_5_percent": round(100 * by_threshold[5] / ran), "on_time_10_percent": round(100 * by_threshold[10] / ran),
-        "within_30_percent": round(100 * by_threshold[30] / ran), "months": [first, last],
+        "within_30_percent": round(100 * by_threshold[30] / ran),
         # Anteil aller Halte (Ausfälle zählen als nicht erreicht), der höchstens so viele Minuten verspätet ankommt
         "cdf": [(t, by_threshold[t] / n) for t in THRESHOLDS],
     }

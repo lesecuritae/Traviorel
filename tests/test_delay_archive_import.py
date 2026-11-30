@@ -160,3 +160,31 @@ async def test_archive_scheduler_fires_without_a_search(monkeypatch):
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+def test_longer_archive_window_only_used_if_it_adds_samples(tmp_path, monkeypatch):
+    monkeypatch.setenv("DELAY_INDEX_DB", str(tmp_path / "index.sqlite3"))
+    monkeypatch.setattr(delay_index, "MONTHS", 6)
+    markers = ",".join("?" for _ in range(7 + len(delay_index.THRESHOLDS)))
+    with delay_index._connect() as db:
+        for month in ("2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"):
+            db.execute("INSERT INTO months VALUES (?, 0, 1)", (month,))
+        for train, month, n in (
+            ("73723", "2026-05", 50), ("73723", "2026-08", 30),
+            ("13160", "2026-05", 28), ("13160", "2026-10", 12),
+            ("123", "2026-08", 2),
+            ("456", "2026-06", 33),
+        ):
+            db.execute(f"INSERT INTO stats VALUES ({markers})", (
+                month, "OE", train, "8000001", n, 0, 0, *[n for _ in delay_index.THRESHOLDS],
+            ))
+    normal = delay_index._stats_query("OE", "73723", "8000001")
+    assert normal["events"] == 30 and not normal["sample_window_expanded"]
+    assert normal["months"] == ["2026-08", "2026-08"]
+    sparse = delay_index._stats_query("OE", "13160", "8000001")
+    assert sparse["events"] == 40 and sparse["sample_window_expanded"]
+    assert sparse["months"] == ["2026-05", "2026-10"]
+    no_extra = delay_index._stats_query("OE", "123", "8000001")
+    assert no_extra["events"] == 2 and not no_extra["sample_window_expanded"]
+    old_only = delay_index._stats_query("OE", "456", "8000001")
+    assert old_only["events"] == 33 and old_only["sample_window_expanded"]
