@@ -96,8 +96,11 @@ def _available_months() -> set[str] | None:
 def _aggregate_parquet(source: str) -> list[tuple]:
     import duckdb
 
-    con = duckdb.connect()
-    try:
+    # The app directory is read-only in the container. A full month can
+    # spill beyond DuckDB's memory limit even though a small fixture fits.
+    with tempfile.TemporaryDirectory(prefix="traviorel-delay-spill-") as spill, duckdb.connect(
+        config={"temp_directory": spill, "max_temp_directory_size": "2GB"},
+    ) as con:
         if source.startswith(("https://", "hf://")):
             con.execute("SET http_timeout=300")
         con.execute("SET threads=2")
@@ -123,8 +126,6 @@ def _aggregate_parquet(source: str) -> list[tuple]:
             """,
             [source],
         ).fetchall()
-    finally:
-        con.close()
 
 
 def _aggregate_month(month: str) -> list[tuple]:
