@@ -51,6 +51,19 @@ Parquet-Dateien auf benötigte Zugläufe und berechnet daraus eigene aggregierte
 Verspätungs- und Zuverlässigkeitswerte. Traviorel übernimmt keinen Quellcode des
 Dataset-Repositories.
 
+## Europäische Fahrplandaten von FlixBus und FlixTrain
+
+Traviorel importiert die europäischen Sollfahrpläne von FlixBus und FlixTrain im GTFS-Format in eine separate lokale SQLite-Datenbank. Standardmäßig wird der von Transitous aufbereitete Feed verwendet; der Originalfeed ist ebenfalls verfügbar. Live-Ticketpreise aus der Flix-Such-API sind davon getrennt.
+
+- Datenquelle: FlixBus / FlixTrain (FlixMobility Tech GmbH; Veröffentlichung über Flixbus France).
+- Originaldatensatz: https://transport.data.gouv.fr/datasets/flixbus-horaires-theoriques-du-reseau-europeen-1
+- Originalfeed: https://gtfs.gis.flix.tech/gtfs_generic_eu.zip
+- Standardfeed: https://api.transitous.org/gtfs/eu_flixbus.gtfs.zip
+- Aufbereitung und weitere Quellen: https://transitous.org/sources/
+- Lizenz des europäischen Originaldatensatzes: [Open Database License 1.0 (ODbL-1.0)](https://opendatacommons.org/licenses/odbl/1-0/) mit [besonderen Nutzungsbedingungen des französischen National Access Point](https://doc.transport.data.gouv.fr/le-point-d-acces-national/cadre-juridique/conditions-dutilisation-des-donnees/licence-odbl).
+
+Die ODbL erlaubt auch kommerzielle Datennutzung unter ihren Bedingungen. Quellen- und Lizenzhinweise müssen erhalten bleiben. Soweit bei öffentlicher Nutzung eine Weitergabe abgeleiteter Datenbanken oder ihrer Änderungen nach ODbL §§ 4.4 und 4.6 erforderlich ist, muss diese online kostenlos unter den einschlägigen Lizenzbedingungen erfolgen; die besonderen Nutzungsbedingungen sehen für entsprechende Änderungen eine Veröffentlichung im ursprünglichen Datenformat auf transport.data.gouv.fr vor. Die MIT-Lizenz des Traviorel-Quellcodes bleibt davon unberührt. Für abweichende Feeds (Konfiguration über `FLIX_GTFS_URL`), Echtzeit- und Preisdaten sowie den Betrieb gegen die öffentliche Transitous-Infrastruktur sind die jeweils geltenden Bedingungen gesondert zu prüfen.
+
 ## Weitere verwendete Projekte und Dienste
 
 [Transitous](https://github.com/public-transport/transitous) wird als externe Routingquelle für öffentlichen Verkehr und Transfers verwendet. [BetterBahn](https://github.com/BetterBahn/betterbahn) wird in der README als ursprüngliche Motivation für das integrierte Split-Ticketing genannt; Traviorel übernimmt keinen BetterBahn-Code.
