@@ -76,7 +76,7 @@ A provider may fail or time out without automatically taking down the entire sea
 
 FlixTrain and FlixBus can be included directly in the same comparison. A DB connection is therefore compared not only with another DB ticket but also with alternative long-distance services.
 
-Timetable connections come from Transitous' European Flix GTFS feed. Traviorel evaluates service calendars and exceptions itself, supports overnight times beyond 24:00, and distinguishes buses from trains using structured agency and route-type data. Real prices from the Flix search API are attached only when times match unambiguously; otherwise the price remains explicitly unknown.
+Timetable connections come from Transitous' European Flix GTFS feed. The underlying FlixBus/FlixTrain timetable data is licensed under ODbL 1.0 with specific usage conditions; see [sources and licensing](THIRD_PARTY.md#europäische-fahrplandaten-von-flixbus-und-flixtrain). Traviorel evaluates service calendars and exceptions itself, supports overnight times beyond 24:00, and distinguishes buses from trains using structured agency and route-type data. Real prices from the Flix search API are attached only when times match unambiguously; otherwise the price remains explicitly unknown.
 
 Traviorel can also use Flix in mixed journey chains. One example is a local section covered by the Deutschlandticket, followed by a paid Flix section and another D-Ticket section.
 

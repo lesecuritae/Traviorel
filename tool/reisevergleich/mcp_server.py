@@ -422,6 +422,13 @@ async def search_ground(
     for ref, connection, context in zip(refs, connections, route_contexts, strict=True):
         lines.extend((_connection_line(ref, connection), _ground_context_line(context)))
     lines.extend(render_notice_lines(notice_info))
+    if include_flix:
+        lines.append(
+            "Quellenhinweis (europäische Flix-Fahrplandaten, sofern verwendet): FlixBus / FlixTrain, "
+            "aufbereitet über Transitous; ODbL 1.0 mit besonderen Nutzungsbedingungen. "
+            "https://transport.data.gouv.fr/datasets/flixbus-horaires-theoriques-du-reseau-europeen-1 "
+            "| https://transitous.org/sources/ | https://opendatacommons.org/licenses/odbl/1-0/"
+        )
     lines.append("Mit der ref in Klammern gibt es Detailabfragen: mobile_coverage, travel_warnings, delay_history.")
     connection_fields = (
         "provider", "type", "origin", "destination", "departure", "arrival",
