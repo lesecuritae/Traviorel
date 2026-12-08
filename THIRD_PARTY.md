@@ -58,3 +58,14 @@ Buchungslinks zu Anbietern und manuelle Links zu Google Maps, Flights oder Hotel
 `WITH_TRVL=0` baut ohne trvl-Programm, dessen Airport-Tabelle und dessen Lizenzdatei. `TRVL_ENABLED=0` hält die Direktwege aktiv. Damit entfällt das PolyForm-Hindernis für dieses Image. Die reale Belegung des Containers und der Startpfad müssen separat vom Datenbezug geprüft werden.
 
 Ein öffentliches oder kommerzielles Deployment mit der heutigen Standardkonfiguration bekommt dadurch **keine Freigabe**. Es benötigt einen kommerziell zulässigen Routingdienst oder eine selbst betriebene Instanz mit freigegebenen Feeds. Für Flix-Preise, DB-Kundenendpunkte und Skiplagged bleiben die beschriebenen Freigaben offen. Warnmeldungen, OpenCellID-API-Bedingungen, Datenschutz, Cache-TTL und Weitergabe der abgeleiteten GTFS-Daten bleiben eigene Prüfpunkte. Codes, Lizenzen und Freigaben können später je Deployment-Profil dokumentiert werden. Diese Prüfung entfernt oder deaktiviert keine bestehende Datenquelle.
+
+### Geplanter Wechsel auf Lite und Alexa
+
+Langfristig soll `trvl` entfallen. Vor dem Wechsel die derzeitigen trvl-Pfade für
+Flüge, Hotels und Transfers gegen die Direktwege abgleichen und fehlende
+Funktionen mit dafür zugelassenen Quellen ersetzen. Das Lite-Image ist die
+Grundlage für die spätere Alexa-Anbindung. Die sprachliche Ausgabe soll
+Fahrplanstand, Ausfälle, Preisquelle und unverbindliche Preise auseinanderhalten
+und die zugehörigen Quellenlinks in einer abrufbaren Antwort mitliefern.
+Providerfreigaben gelten weiterhin für den konkreten Alexa-Abruf und dessen
+Anzeige. Der Wechsel und die Alexa-Anbindung sind separate Folgearbeiten.
