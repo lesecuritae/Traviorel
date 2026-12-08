@@ -22,8 +22,7 @@ RUN if [ "$WITH_TRVL" = "1" ]; then git init trvl \
     && actual="$(git rev-parse HEAD)" \
     && if [ "$actual" != "$TRVL_COMMIT" ]; then echo "trvl ${TRVL_REF} resolved to ${actual}, expected ${TRVL_COMMIT}" >&2; exit 3; fi \
     && echo "$actual" > /tmp/TRVL_COMMIT; \
-    else mkdir -p trvl/internal/models && : > trvl/internal/models/airports.go \
-    && echo "trvl is not part of this image" > trvl/LICENSE && echo none > /tmp/TRVL_COMMIT; fi
+    else echo none > /tmp/TRVL_COMMIT; fi
 WORKDIR /src/trvl
 RUN if [ "$WITH_TRVL" = "1" ]; then GOTOOLCHAIN=local go mod download; fi
 # Upstream regressions run without provider/network access or operator credentials.
@@ -36,8 +35,13 @@ RUN --network=none --mount=type=bind,source=trvl-test-hosts,target=/etc/hosts \
 RUN --network=none if [ "$WITH_TRVL" = "1" ]; then export TRVL_NO_TELEMETRY=1 TRVL_DISABLE_UPDATE_CHECK=1; GOOS="${TARGETOS}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags "-s -w -X main.Version=${TRVL_VERSION}" -o /out/trvl ./cmd/trvl \
     && if [ "${TARGETARCH:-$(go env GOARCH)}" = "$(go env GOARCH)" ]; then /out/trvl version | grep -F "trvl ${TRVL_VERSION}" >/dev/null && /out/trvl hotels --help | grep -F -- "--enrich-rooms" >/dev/null && /out/trvl hotels --help | grep -F -- "--checkin" >/dev/null && /out/trvl flights --help | grep -F -- "--provider" >/dev/null && /out/trvl flights --help | grep -F -- "--return" >/dev/null && /out/trvl ground --help | grep -F -- "--provider" >/dev/null && /out/trvl airport-transfer --help | grep -F -- "--arrival-after" >/dev/null && /out/trvl route --help | grep -F -- "--arrive-by" >/dev/null; fi \
     && cp /tmp/TRVL_COMMIT /out/TRVL_COMMIT && echo "${TRVL_REF}" > /out/TRVL_REF; \
-    else mkdir -p /out && printf '#!/bin/sh\nexit 127\n' > /out/trvl && chmod +x /out/trvl \
-    && cp /tmp/TRVL_COMMIT /out/TRVL_COMMIT && echo none > /out/TRVL_REF; fi
+    else mkdir -p /out && cp /tmp/TRVL_COMMIT /out/TRVL_COMMIT && echo none > /out/TRVL_REF; fi
+RUN install -Dm644 /out/TRVL_COMMIT /out/rootfs/usr/share/reisevergleich/TRVL_COMMIT \
+    && install -Dm644 /out/TRVL_REF /out/rootfs/usr/share/reisevergleich/TRVL_REF \
+    && if [ "$WITH_TRVL" = "1" ]; then \
+        install -Dm755 /out/trvl /out/rootfs/usr/local/bin/trvl \
+        && install -Dm644 /src/trvl/internal/models/airports.go /out/rootfs/usr/share/reisevergleich/trvl_airports.go \
+        && install -Dm644 /src/trvl/LICENSE /out/rootfs/usr/share/licenses/trvl/LICENSE; fi
 
 FROM python:3.13-slim-bookworm
 ARG WITH_TRVL=1
@@ -51,11 +55,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl dumb-init \
     && useradd --system --uid 10001 --home /var/lib/reisevergleich --create-home reisevergleich \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=trvl-builder /out/trvl /usr/local/bin/trvl
-COPY --from=trvl-builder /out/TRVL_COMMIT /usr/share/reisevergleich/TRVL_COMMIT
-COPY --from=trvl-builder /out/TRVL_REF /usr/share/reisevergleich/TRVL_REF
-COPY --from=trvl-builder /src/trvl/internal/models/airports.go /usr/share/reisevergleich/trvl_airports.go
-COPY --from=trvl-builder /src/trvl/LICENSE /usr/share/licenses/trvl/LICENSE
+COPY --from=trvl-builder /out/rootfs/ /
+COPY IMAGE-NOTICES.md /usr/share/licenses/traviorel/IMAGE-NOTICES.md
+COPY LICENSE.traviorel /usr/share/licenses/traviorel/LICENSE
 WORKDIR /app
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt

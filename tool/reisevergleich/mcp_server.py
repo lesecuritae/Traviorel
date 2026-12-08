@@ -21,6 +21,7 @@ from httpx import HTTPError
 from pydantic import ValidationError
 
 from . import delay_index, price_history as prices
+from .attribution import DB_HISTORY_SOURCE, PRICE_SOURCES, source_line
 from .config import APP_VERSION, TZ
 from .coverage import analyze_route
 from .coverage.cache import waypoint_hash
@@ -251,6 +252,8 @@ async def _ground_route_context(connections: list[dict[str, Any]]) -> list[dict[
                 ],
             },
             "mobile_coverage": {
+                **({"operator_attribution": attribution} if
+                   (attribution := (coverage.get("operator_specific") or {}).get("attribution")) else {}),
                 **{key: coverage[key] for key in ("status", "reason", "scope", "source") if key in coverage},
                 **{
                     key: [
@@ -300,7 +303,9 @@ def _ground_context_line(context: dict[str, Any]) -> str:
         coverage_text = f"Mobilfunk (4G/5G, Outdoor-Schätzung, {scope}): {percentages}"
     else:
         coverage_text = "Mobilfunkdaten für diese Verbindung nicht verfügbar"
-    return f"  {warning_text}. {coverage_text}."
+    attribution = coverage.get("operator_attribution")
+    credit = f" Quelle: {attribution['text']} · {attribution['source']} · {attribution['license_url']}" if operators and attribution else ""
+    return f"  {warning_text}. {coverage_text}.{credit}"
 
 
 # ---- Werkzeuge --------------------------------------------------------------------------------
@@ -421,14 +426,18 @@ async def search_ground(
     lines = [f"{len(connections)} Verbindungen {origin} → {destination} am {date} ab {departure_after} ({TZ}):"]
     for ref, connection, context in zip(refs, connections, route_contexts, strict=True):
         lines.extend((_connection_line(ref, connection), _ground_context_line(context)))
+        price_source = PRICE_SOURCES.get(connection.get("price_source"))
+        if price_source:
+            lines.append(f"Ticketpreis ({ref}): {price_source}")
     lines.extend(render_notice_lines(notice_info))
-    if include_flix:
-        lines.append(
-            "Quellenhinweis (europäische Flix-Fahrplandaten, sofern verwendet): FlixBus / FlixTrain, "
-            "aufbereitet über Transitous; ODbL 1.0 mit besonderen Nutzungsbedingungen. "
-            "https://transport.data.gouv.fr/datasets/flixbus-horaires-theoriques-du-reseau-europeen-1 "
-            "| https://transitous.org/sources/ | https://opendatacommons.org/licenses/odbl/1-0/"
-        )
+    sources = {}
+    for connection in connections:
+        for key, label in (("data_source", "Quelle"), ("stop_data_source", "Haltestellendaten")):
+            source = connection.get(key)
+            if isinstance(source, dict) and source.get("label"):
+                sources[(label, source.get("id"), source.get("processed_by"))] = source
+    for (label, _, _), source in sources.items():
+        lines.append(f"{label}: {source_line(source)}")
     lines.append("Mit der ref in Klammern gibt es Detailabfragen: mobile_coverage, travel_warnings, delay_history.")
     connection_fields = (
         "provider", "type", "origin", "destination", "departure", "arrival",
@@ -444,6 +453,7 @@ async def search_ground(
             {
                 "ref": ref,
                 **{key: connection.get(key) for key in connection_fields},
+                **{key: connection[key] for key in ("data_source", "stop_data_source", "price_source") if connection.get(key)},
                 "operators": list(dict.fromkeys(name for name in _ride_operators(connection) if name)),
                 "cancelled": any(leg.get("cancelled") is True for leg in connection.get("legs") or [] if isinstance(leg, dict)),
                 **{key: connection[key] for key in ticket_fields if key in connection},
@@ -545,6 +555,8 @@ async def plan_flight_trip(
         lines.append(f"Flug: {_amount(price['value'], price.get('currency'))} ({flight.get('provider', '')}), Hinflug {_hm(out.get('departure'))} → {_hm(out.get('arrival'))}, {out.get('stops', 0)} Zwischenstopps. {flight.get('offer_url', '')}")
     else:
         lines.append("Flug: kein Preis gefunden.")
+    if rate_source := price.get("rate_attribution"):
+        lines.append(source_line(rate_source))
     for option in ((context.get("hotel") or {}).get("options") or [])[:3]:
         hotel_price = option.get("price") or {}
         if hotel_price.get("value") is None:
@@ -833,7 +845,10 @@ async def delay_history(ref: str) -> CallToolResult:
         lines.append(f"- Umstieg in {incoming['to']} ({minutes} min): Anschluss erreichbar bei {chance}, sofern der zweite Zug pünktlich fährt.")
     for row in rows:
         row.pop("leg", None)
-    return _text("\n".join(lines), {"legs": rows, "transfers": transfers, "index": state, "source": delay_index.DATASET})
+    return _text("\n".join(lines + [source_line(DB_HISTORY_SOURCE)]), {
+        "legs": rows, "transfers": transfers, "index": state, "source": delay_index.DATASET,
+        "attribution": DB_HISTORY_SOURCE,
+    })
 
 
 def _dt(value: Any):

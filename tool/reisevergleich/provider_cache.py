@@ -48,7 +48,7 @@ async def flix_search(request):
             live = {"routes": [], "provider_status": {"provider": "flix-api", "ok": False, "error": f"{type(live).__name__}: {live}"}}
         live = await gtfs_flix.normalize_live_routes(live)
         return gtfs_flix.enrich_live_prices(schedule, live)
-    return await cached_call("gtfs.flix-with-live-prices", _key(request), FLIX_TTL, combined)
+    return await cached_call("gtfs.flix-with-live-prices.v2", _key(request), FLIX_TTL, combined)
 
 
 async def flight_search(request):

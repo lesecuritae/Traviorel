@@ -151,7 +151,10 @@ def flights_to_eur(flights: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for flight in flights:
         converted = fx.to_eur(flight["price"], flight.get("currency"))
         if converted is not None and flight.get("currency") != "EUR":
-            flight = {**flight, "original_price": flight["price"], "original_currency": flight["currency"], "price": converted, "currency": "EUR"}
+            flight = {
+                **flight, "original_price": flight["price"], "original_currency": flight["currency"],
+                "price": converted, "currency": "EUR", "rate_attribution": fx.rate_attribution(),
+            }
         output.append(flight)
     return output
 

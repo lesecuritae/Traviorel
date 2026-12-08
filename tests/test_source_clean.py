@@ -36,8 +36,12 @@ print("Altlastenprüfung: OK")
 # auf Modulebene definiert noch Python-Builtins sind.
 import builtins
 import symtable
+import sys
 
 builtin_names = set(dir(builtins))
+if sys.version_info >= (3, 14):
+    # CPython synthesizes this module/class namespace for deferred annotations.
+    builtin_names.add("__conditional_annotations__")
 undefined_globals = []
 for path in sorted((root / "tool" / "reisevergleich").rglob("*.py")):
     table = symtable.symtable(path.read_text(encoding="utf-8"), str(path), "exec")

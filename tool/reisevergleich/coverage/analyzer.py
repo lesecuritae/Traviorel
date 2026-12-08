@@ -102,7 +102,16 @@ async def analyze_route(route: dict[str, Any]) -> dict[str, Any]:
                 },
             }
 
-        return await get_or_analyze(request_identifier, producer)
+        result = await get_or_analyze(request_identifier, producer)
+        if result.get("operator_networks"):
+            operator = result["operator_specific"]
+            result = {**result, "operator_specific": {**operator, "attribution": {
+                "text": "Zellstandorte von OpenCellID, auf Streckenabschnitte ausgewertet",
+                "source": "https://opencellid.org/",
+                "license": "CC BY-SA 4.0",
+                "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+            }}}
+        return result
     except Exception as exc:
         return {
             "status": "unavailable",

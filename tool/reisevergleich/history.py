@@ -11,6 +11,7 @@ from typing import Any, Iterable
 
 from . import delay_index
 from .cache import CACHE_SCHEMA, cached_call
+from .attribution import DB_HISTORY_SOURCE
 from .config import (
     HISTORY_DEFAULT_WINDOW_DAYS, HISTORY_ENABLED, HISTORY_MAX_CONCURRENCY,
     HISTORY_REMOTE_TIMEOUT, HISTORY_SOURCE_REVISION, HISTORY_STATS_TTL, TZ,
@@ -411,6 +412,8 @@ async def _enrich_route(route: dict[str, Any], semaphore: asyncio.Semaphore) -> 
             output["reliability"] = {"status": "insufficient_data", "connections": connections}
     elif len(rail_indexes) == 1:
         output["reliability"] = _summary(enriched[rail_indexes[0]].get("reliability", {}))
+    if output.get("reliability", {}).get("status") == "ok":
+        output["reliability"]["attribution"] = DB_HISTORY_SOURCE
     return output
 
 

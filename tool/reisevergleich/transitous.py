@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from .airports import airport_identity_matches, provider_location_query
+from .attribution import OSM_COPYRIGHT, TRANSITOUS_SOURCES
 from .config import TRANSITOUS_TIMEOUT, TRANSITOUS_URL, TRANSITOUS_USER_AGENT, TZ
 from .db import build_manual_db_links
 from .location_resolver import location_candidates, location_match_is_safe
@@ -246,5 +247,9 @@ def normalize_routes(
             "legs": legs,
             "timezone": origin_match.get("tz") or destination_match.get("tz"),
             "attribution": "https://transitous.org/sources/",
+            "data_source": {
+                "id": "transitous", "kind": "routing",
+                "label": "Transitous", "dataset_url": TRANSITOUS_SOURCES, "osm_url": OSM_COPYRIGHT,
+            },
         })
     return output

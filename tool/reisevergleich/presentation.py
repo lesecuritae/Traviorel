@@ -263,6 +263,9 @@ def _flight(option: Any, *, manual_url: str | None = None) -> dict[str, Any] | N
             # erfundene "EUR"-Angabe hier würde dem widersprechen.
             "currency": option.get("currency") or None,
             "scope": "round_trip",
+            "original_price": option.get("original_price"),
+            "original_currency": option.get("original_currency"),
+            "rate_attribution": option.get("rate_attribution"),
         } if price > 0 else None,
         "offer_url": offer_url,
         "manual_url": manual_url if not offer_url else None,

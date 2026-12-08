@@ -16,6 +16,7 @@ from reisevergleich.gtfs_flix import (
     gtfs_seconds, service_active, stop_score,
 )
 from reisevergleich.models import StationSelection
+from reisevergleich.attribution import FLIX_TRANSITOUS_FEED
 import reisevergleich.gtfs_flix as gtfs_flix
 
 
@@ -102,10 +103,12 @@ with tempfile.TemporaryDirectory() as temporary:
     }
     with zipfile.ZipFile(archive_path, "w") as archive:
         for name, content in files.items(): archive.writestr(name, content)
-    _build_database(archive_path, database, {"test": True})
+    _build_database(archive_path, database, {"test": True, "url": FLIX_TRANSITOUS_FEED})
     request = SimpleNamespace(origin="Leipzig Hbf", destination="Dortmund Hbf", travel_date="2026-08-24", departure_after="14:00", include_flixtrain=True, include_flixbus=True, preference="fastest", max_results=24)
     result = _search_sync(database, request)
     assert len(result["routes"]) == 3, result
+    assert all(route["data_source"]["processed_by"] == "Transitous" for route in result["routes"])
+    assert all(route["data_source"]["license"] == "ODbL 1.0" for route in result["routes"])
     assert {route["provider"] for route in result["routes"]} == {"FlixBus", "FlixTrain"}, result
     assert all(len(route.get("geometry", {}).get("coordinates", [])) == 3 for route in result["routes"]), result
     assert all(len(route["legs"][0].get("stopovers", [])) == 2 for route in result["routes"]), result
@@ -130,6 +133,7 @@ schedule = {"candidate_routes": [{"departure": "2026-08-24T14:00:00+02:00", "arr
 live = {"candidate_routes": [{"departure": {"time": "2026-08-24T14:00:00+02:00"}, "arrival": {"time": "2026-08-24T17:00:00+02:00"}, "flix_kind": "bus", "price": 19.99, "currency": "EUR", "booking_url": "https://shop.flixbus.com/search"}], "provider_status": {"ok": True}}
 enriched = enrich_live_prices(schedule, live)
 assert enriched["candidate_routes"][0]["price"] == 19.99
+assert enriched["candidate_routes"][0]["price_source"] == "flix-api"
 assert enriched["provider_status"]["live_pricing"]["matched_prices"] == 1
 
 ambiguous = {**live, "candidate_routes": live["candidate_routes"] * 2}

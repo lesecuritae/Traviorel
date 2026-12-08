@@ -12,7 +12,8 @@ import re
 import time
 import urllib.request
 
-_URL = os.environ.get("ECB_RATES_URL", "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")
+_ECB_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+_URL = os.environ.get("ECB_RATES_URL", _ECB_URL)
 _TTL = 6 * 3600
 _FAILURE_TTL = 15 * 60
 _rates: dict[str, float] = {}
@@ -52,3 +53,13 @@ def to_eur(amount: float, currency: str | None) -> float | None:
         return float(amount)
     rate = _rates.get(code)
     return round(float(amount) / rate, 2) if rate else None
+
+
+
+def rate_attribution() -> dict[str, str]:
+    if _URL != _ECB_URL:
+        return {"label": "Umrechnung mit konfigurierter Referenzkursquelle"}
+    return {
+        "label": "Umrechnung mit Referenzkurs der Europäischen Zentralbank",
+        "dataset_url": "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html",
+    }

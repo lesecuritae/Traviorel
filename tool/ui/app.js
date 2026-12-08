@@ -383,7 +383,7 @@ function flightCard(f) {
   if (!f) return '';
   const p = f.price ? money(f.price.value, f.price.currency) : 'Preis offen';
   const o = f.outbound || {}, r = f.return || {};
-  return `<article class="result-card"><div class="card-head"><div><span class="eyebrow">Flug</span><h3>${esc(o.from || '')} → ${esc(o.to || '')}</h3></div><span class="price-pill">${p}</span></div><div class="timeline"><div class="timeline-row"><div class="time">${hm(o.departure)} → ${hm(o.arrival)}</div><div><strong>Hinflug</strong><div class="meta">${esc(o.from||'')} → ${esc(o.to||'')} · ${o.stops ?? 0} Stopp(s)</div></div><div></div></div>${r.departure ? `<div class="timeline-row"><div class="time">${hm(r.departure)} → ${hm(r.arrival)}</div><div><strong>Rückflug</strong><div class="meta">${esc(r.from||'')} → ${esc(r.to||'')} · ${r.stops ?? 0} Stopp(s)</div></div><div></div></div>`:''}</div>${actionLinks(f.offer_url, f.manual_url)}</article>`;
+  return `<article class="result-card"><div class="card-head"><div><span class="eyebrow">Flug</span><h3>${esc(o.from || '')} → ${esc(o.to || '')}</h3></div><span class="price-pill">${p}</span></div><div class="timeline"><div class="timeline-row"><div class="time">${hm(o.departure)} → ${hm(o.arrival)}</div><div><strong>Hinflug</strong><div class="meta">${esc(o.from||'')} → ${esc(o.to||'')} · ${o.stops ?? 0} Stopp(s)</div></div><div></div></div>${r.departure ? `<div class="timeline-row"><div class="time">${hm(r.departure)} → ${hm(r.arrival)}</div><div><strong>Rückflug</strong><div class="meta">${esc(r.from||'')} → ${esc(r.to||'')} · ${r.stops ?? 0} Stopp(s)</div></div><div></div></div>`:''}</div>${sourceAttributionHtml(f.price?.rate_attribution)}${actionLinks(f.offer_url, f.manual_url)}</article>`;
 }
 
 function transferCard(title, t) {
@@ -442,7 +442,7 @@ function reliabilityHtml(connection) {
     ? `<div class="reliability-leg"><strong>${esc(item.station || 'Anschluss')}</strong><span>${item.scheduled_transfer_minutes} min Umstieg · ${item.approximate ? 'ca. ' : ''}${item.percent} %</span></div>`
     : '').join('');
   const details = legDetails || connectionDetails ? `<details class="reliability-details"><summary>Historische Details</summary>${connectionDetails}${legDetails}</details>` : '';
-  return `<div class="reliability-summary"><strong>${esc(reliability.label)} · ${approximate}${esc(reliability.percent)} %</strong>${confidence}</div>${details}`;
+  return `<div class="reliability-summary"><strong>${esc(reliability.label)} · ${approximate}${esc(reliability.percent)} %</strong>${confidence}</div>${details}${sourceAttributionHtml(reliability.attribution)}`;
 }
 
 function coverageResultHtml(data) {
@@ -455,7 +455,14 @@ function coverageResultHtml(data) {
     return `<div class="coverage-network"><div><strong>${esc(network.name)}</strong><span>${percent === null || percent === undefined ? 'keine Daten' : `${esc(percent)} %`}</span></div><div class="coverage-meter" role="meter" aria-label="${esc(network.name)} Mobilfunkabdeckung" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${esc(percent ?? 0)}"><i style="width:${Math.max(0, Math.min(100, Number(percent) || 0))}%"></i></div></div>`;
   }).join('');
   if (!networks) return '<p class="coverage-unavailable">Betreiberdaten nicht verfügbar</p>';
-  return networks;
+  const attribution = data.operator_specific?.attribution;
+  const credit = attribution ? sourceAttributionHtml({
+    label: attribution.text,
+    dataset_url: attribution.source,
+    license: attribution.license,
+    license_url: attribution.license_url
+  }) : '';
+  return networks + credit;
 }
 
 function readablePlace(value) {
@@ -569,6 +576,26 @@ async function loadWarnings(context) {
   }
 }
 
+function sourceAttributionHtml(source, priceSource, heading = "Quelle") {
+  const priceLabels = new Map([
+    ['flix-api', 'Flix-Suchdienst'],
+    ['flix-via-trvl', 'Flix-Suche über trvl']
+  ]);
+  const priceLabel = priceLabels.get(priceSource);
+  const price = priceLabel ? `<p class="meta">Ticketpreis: ${esc(priceLabel)}</p>` : '';
+  if (!source?.label) return price;
+  const link = (label, url) => /^https:\/\//i.test(url || '')
+    ? `<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(label)}</a>`
+    : esc(label);
+  const items = [link(source.label, source.dataset_url)];
+  if (source.processed_by) items.push(link(source.processed_by, source.processor_url));
+  if (source.license) items.push(link(source.license, source.license_url));
+  if (source.terms_url) items.push(link('Nutzungsbedingungen', source.terms_url));
+  if (source.license_status) items.push(esc(source.license_status));
+  if (source.osm_url) items.push(link('© OpenStreetMap-Mitwirkende', source.osm_url));
+  return `<p class="meta">${esc(heading)}: ${items.join(' · ')}</p>${price}`;
+}
+
 function groundConnectionsHtml(title, component) {
   const connections = component?.connections || [];
   if (!connections.length) {
@@ -595,7 +622,7 @@ function groundConnectionsHtml(title, component) {
     const earlyDeparture = connection.early_departure_minutes
       ? `<p class="departure-tolerance">${esc(connection.early_departure_minutes)} Minuten vor gewünschter Zeit</p>`
       : '';
-    return `<article class="result-card connection-card"><div class="card-head"><div><div class="connection-labels">${labels}</div><h3>${hm(connection.departure?.time || connection.departure)} → ${hm(connection.arrival?.time || connection.arrival)}</h3><p class="connection-summary">${durationText(connection.duration_minutes)}${transfers ? ` · ${transfers}` : ''}</p>${earlyDeparture}${reliabilityHtml(connection)}</div><span class="price-pill">${price}</span></div><div class="timeline">${legs || '<p class="muted">Keine Teilstrecken verfügbar.</p>'}</div>${actionLinks(connection.offer_url, connection.manual_url)}<section class="coverage-panel" data-coverage-id="${coverageId}"><div class="coverage-heading"><strong>Mobilfunk entlang der Strecke</strong><span>Outdoor · 4G/5G</span></div><div class="coverage-content"><span class="coverage-loading"><i class="spinner"></i>Abdeckung wird unabhängig geladen …</span></div></section></article>`;
+    return `<article class="result-card connection-card"><div class="card-head"><div><div class="connection-labels">${labels}</div><h3>${hm(connection.departure?.time || connection.departure)} → ${hm(connection.arrival?.time || connection.arrival)}</h3><p class="connection-summary">${durationText(connection.duration_minutes)}${transfers ? ` · ${transfers}` : ''}</p>${earlyDeparture}${reliabilityHtml(connection)}</div><span class="price-pill">${price}</span></div><div class="timeline">${legs || '<p class="muted">Keine Teilstrecken verfügbar.</p>'}</div>${sourceAttributionHtml(connection.data_source, connection.price_source)}${sourceAttributionHtml(connection.stop_data_source, null, "Haltestellendaten")}${actionLinks(connection.offer_url, connection.manual_url)}<section class="coverage-panel" data-coverage-id="${coverageId}"><div class="coverage-heading"><strong>Mobilfunk entlang der Strecke</strong><span>Outdoor · 4G/5G</span></div><div class="coverage-content"><span class="coverage-loading"><i class="spinner"></i>Abdeckung wird unabhängig geladen …</span></div></section></article>`;
   }).join('');
   return `<section class="direction-group" data-direction="${esc(title)}"><div class="direction-heading"><div><span class="eyebrow">Bahn & Bus</span><h2>${esc(title)}</h2></div><span class="direction-count">${connections.length} ${connections.length === 1 ? 'Verbindung' : 'Verbindungen'}</span></div><div class="connection-list">${cards}</div></section>`;
 }

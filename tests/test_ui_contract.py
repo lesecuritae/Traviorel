@@ -147,7 +147,7 @@ assert html.index('id="splitTicket"') < html.index('id="ticketPanel"')
 assert html.index('id="searchButton"') < html.index('<details class="advanced">')
 assert "Weitere Optionen" not in html and "Technische Einstellungen" in html
 
-for credit in ["Entwickelt von lesecuritae", "Eigenständiger, deterministischer Reisevergleich mit Split-Ticketing.", "Nutzt trvl für ausgewählte Providerabfragen", "https://github.com/MikkoParkkola/trvl"]:
+for credit in ["Entwickelt von lesecuritae", "Eigenständiger, deterministischer Reisevergleich mit Split-Ticketing.", "Optionaler Provider-Adapter trvl", "Datenquellen und Lizenzen", "https://github.com/MikkoParkkola/trvl"]:
     assert credit in html
 assert 'class="project-credit"' in html
 assert 'class="support-panel"' in html

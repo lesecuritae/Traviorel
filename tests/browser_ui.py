@@ -19,6 +19,34 @@ async def wait_selected(page, *fields: str, timeout_ms: int = 30_000) -> None:
     raise AssertionError(f"Stationsauswahl nicht bestätigt: {', '.join(fields)}")
 
 
+async def check_source_attribution(page) -> None:
+    result = await page.evaluate("""() => {
+      const fixture = {
+        provider: "FlixBus", departure: "2026-12-09T10:00:00+01:00",
+        arrival: "2026-12-09T14:00:00+01:00", price: 14.99,
+        currency: "EUR", price_source: "flix-api", legs: []
+      };
+      const licensed = {
+        label: "FlixBus / FlixTrain (Flixbus France)", license: "ODbL 1.0",
+        dataset_url: "https://example.org/flix", license_url: "https://example.org/odbl",
+        terms_url: "https://example.org/terms"
+      };
+      const display = source => {
+        const node = document.createElement("div");
+        node.innerHTML = groundConnectionsHtml("Prüfung", {connections: [{...fixture, data_source: source}]});
+        return {text: node.textContent, links: [...node.querySelectorAll("a")].map(link => link.href)};
+      };
+      return {schedule: display(licensed), live: display({label: "<Live>", dataset_url: "javascript:alert(1)"})};
+    }""")
+    assert result["schedule"]["links"] == [
+        "https://example.org/flix", "https://example.org/odbl", "https://example.org/terms",
+    ]
+    assert "Flixbus France" in result["schedule"]["text"]
+    assert "Ticketpreis: Flix-Suchdienst" in result["schedule"]["text"]
+    assert "<Live>" in result["live"]["text"] and "ODbL" not in result["live"]["text"]
+    assert not result["live"]["links"]
+
+
 async def check_viewport(browser, width: int, height: int) -> None:
     context = await browser.new_context(viewport={"width": width, "height": height}, is_mobile=width <= 620, has_touch=width <= 620)
     page = await context.new_page()
@@ -26,6 +54,7 @@ async def check_viewport(browser, width: int, height: int) -> None:
     page.on("console", lambda message: errors.append(f"console:{message.type}:{message.text}") if message.type == "error" else None)
     page.on("pageerror", lambda error: errors.append(f"page:{error}"))
     await page.goto(BASE_URL, wait_until="networkidle")
+    await check_source_attribution(page)
     segment_labels = await page.evaluate("""() => ({
       flix: readableLegTitle({provider:'flixbus', segment_provider:'FlixTrain', type:'train'}),
       regional: readableLegTitle({line:'RE13', operator:'DB Regio AG Südost', mode:'train'}),

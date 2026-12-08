@@ -455,7 +455,10 @@ def compact_flight_options(
             # Dollar-Preise (Skiplagged) sonst nicht mit Euro-Preisen vergleichbar; ohne EZB-Kurs bleibt der Preis unverändert.
             converted = fx.to_eur(price, currency)
             if converted is not None:
-                original = {"original_price": round(price, 2), "original_currency": str(currency).upper()}
+                original = {
+                    "original_price": round(price, 2), "original_currency": str(currency).upper(),
+                    "rate_attribution": fx.rate_attribution(),
+                }
                 price, currency = converted, "EUR"
         option: dict[str, Any] = {
             **original,
@@ -1179,6 +1182,13 @@ async def flix_search(request: ReiseRequest) -> dict[str, Any]:
             continue
 
         route["provider_code"] = "flix"
+        route["data_source"] = {
+            "id": "flix-live", "kind": "live_offers",
+            "label": "Flix-Suchdienst" if source == "flix-api" else "Flix-Suche über trvl",
+            "dataset_url": "https://global.flixbus.com/",
+        }
+        if as_float(route.get("price")) > 0:
+            route["price_source"] = "flix-api" if source == "flix-api" else "flix-via-trvl"
         route["flix_kind"] = kind
         route["provider"] = (
             "FlixTrain" if kind == "train"

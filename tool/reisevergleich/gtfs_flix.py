@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
+from .attribution import flix_schedule_source
 from .config import (
     FLIX_GTFS_DIR, FLIX_GTFS_MAX_AGE, FLIX_GTFS_MAX_DOWNLOAD_BYTES, FLIX_GTFS_MAX_DOWNLOAD_SECONDS,
     FLIX_GTFS_MAX_UNCOMPRESSED_BYTES, FLIX_GTFS_TIMEOUT, FLIX_GTFS_URL, TRANSITOUS_USER_AGENT, TZ,
@@ -244,12 +245,18 @@ def _refresh_sync(force: bool = False) -> Path:
         return database
     headers = {}
     meta_path = directory / "feed.json"
-    if meta_path.exists() and _database_current(database):
+    if _database_current(database):
         try:
-            previous = json.loads(meta_path.read_text())
-            if previous.get("etag"): headers["If-None-Match"] = previous["etag"]
-            if previous.get("last_modified"): headers["If-Modified-Since"] = previous["last_modified"]
-        except (OSError, ValueError):
+            with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as db:
+                previous = {key: json.loads(value) for key, value in db.execute(
+                    "SELECT key,value FROM meta WHERE key IN ('url','etag','last_modified')"
+                )}
+            if previous.get("url") == FLIX_GTFS_URL:
+                if previous.get("etag"):
+                    headers["If-None-Match"] = previous["etag"]
+                if previous.get("last_modified"):
+                    headers["If-Modified-Since"] = previous["last_modified"]
+        except (OSError, sqlite3.Error, TypeError, ValueError):
             pass
     if time.time() < _refresh_retry_at:
         if database.exists():
@@ -370,11 +377,20 @@ def _attach_gtfs_path(database: Path, route: dict[str, Any]) -> None:
         route["geometry"] = {"type": "LineString", "coordinates": _downsample_coordinates(segment)}
 
 
+def _schedule_source(db: sqlite3.Connection) -> dict[str, str]:
+    try:
+        feed_url = db.execute("SELECT value FROM meta WHERE key='url'").fetchone()
+        return flix_schedule_source(json.loads(feed_url[0]) if feed_url else None)
+    except (sqlite3.Error, TypeError, ValueError):
+        return flix_schedule_source(None)
+
+
 def _search_sync(database: Path, request) -> dict[str, Any]:
     requested_day = date.fromisoformat(request.travel_date)
     requested_local = datetime.combine(requested_day, datetime.strptime(request.departure_after, "%H:%M").time(), tzinfo=TZ)
     with sqlite3.connect(database) as db:
         db.row_factory = sqlite3.Row
+        data_source = _schedule_source(db)
         stops = list(db.execute("SELECT stop_id,name,parent_station,timezone FROM stop"))
         origin_score, destination_score = make_stop_scorer(request.origin), make_stop_scorer(request.destination)
         origins = sorted(((origin_score(r["name"]), r) for r in stops), reverse=True, key=lambda pair: pair[0])
@@ -436,7 +452,7 @@ def _search_sync(database: Path, request) -> dict[str, Any]:
         seen.add(fingerprint)
         provider = "FlixTrain" if kind == "train" else "FlixBus"
         line = row["short_name"] or provider
-        output.append({"id": f"gtfs-{row['trip_id']}-{row['origin_sequence']}-{day_key}", "provider": provider, "provider_code": "flix", "flix_kind": kind, "type": kind, "line": line, "origin": row["origin_name"], "destination": row["destination_name"], "departure": departure.isoformat(), "arrival": arrival.isoformat(), "duration_minutes": int((arrival-departure).total_seconds()//60), "transfers": 0, "price": None, "price_complete": False, "price_note": "Fahrplandaten aus GTFS; kein Live-Preis verfügbar.", "deutschlandticket_covered": False, "booking_url": "https://global.flixbus.com/", "legs": [{"provider": provider, "mode": kind, "line": line, "origin": row["origin_name"], "destination": row["destination_name"], "departure": departure.isoformat(), "arrival": arrival.isoformat()}], "gtfs_service_id": row["service_id"], "gtfs_route_id": row["route_id"], "_trip_id": row["trip_id"], "_shape_id": row["shape_id"], "_origin_sequence": row["origin_sequence"], "_destination_sequence": row["destination_sequence"]})
+        output.append({"id": f"gtfs-{row['trip_id']}-{row['origin_sequence']}-{day_key}", "provider": provider, "provider_code": "flix", "data_source": data_source, "flix_kind": kind, "type": kind, "line": line, "origin": row["origin_name"], "destination": row["destination_name"], "departure": departure.isoformat(), "arrival": arrival.isoformat(), "duration_minutes": int((arrival-departure).total_seconds()//60), "transfers": 0, "price": None, "price_complete": False, "price_note": "Fahrplandaten aus GTFS; kein Live-Preis verfügbar.", "deutschlandticket_covered": False, "booking_url": "https://global.flixbus.com/", "legs": [{"provider": provider, "mode": kind, "line": line, "origin": row["origin_name"], "destination": row["destination_name"], "departure": departure.isoformat(), "arrival": arrival.isoformat()}], "gtfs_service_id": row["service_id"], "gtfs_route_id": row["route_id"], "_trip_id": row["trip_id"], "_shape_id": row["shape_id"], "_origin_sequence": row["origin_sequence"], "_destination_sequence": row["destination_sequence"]})
     ranked = sorted(output, key=lambda route: (route["departure"], route["arrival"], route["provider"]))
     for route in ranked[:request.max_results]:
         _attach_gtfs_path(database, route)
@@ -504,9 +520,9 @@ def _live_stop_ids(data: dict[str, Any]) -> set[str]:
     return station_ids
 
 
-def _gtfs_stop_directory(database: Path, station_ids: set[str]) -> dict[str, dict[str, Any]]:
+def _gtfs_stop_directory(database: Path, station_ids: set[str]) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     if not station_ids:
-        return {}
+        return {}, {}
     placeholders = ",".join("?" for _ in station_ids)
     with sqlite3.connect(database) as db:
         db.row_factory = sqlite3.Row
@@ -514,6 +530,7 @@ def _gtfs_stop_directory(database: Path, station_ids: set[str]) -> dict[str, dic
             f"SELECT stop_id,name,latitude,longitude FROM stop WHERE stop_id IN ({placeholders})",
             tuple(sorted(station_ids)),
         ))
+        source = _schedule_source(db) if rows else {}
     return {
         str(row["stop_id"]): {
             "station": row["name"],
@@ -522,7 +539,7 @@ def _gtfs_stop_directory(database: Path, station_ids: set[str]) -> dict[str, dic
             "longitude": row["longitude"],
         }
         for row in rows
-    }
+    }, source
 
 
 async def normalize_live_routes(
@@ -542,11 +559,12 @@ async def normalize_live_routes(
             database = await ensure_feed()
         except Exception:
             database = None
+    directory, source = {}, {}
     try:
-        directory = await asyncio.to_thread(_gtfs_stop_directory, database, station_ids) if database else {}
+        if database and station_ids:
+            directory, source = await asyncio.to_thread(_gtfs_stop_directory, database, station_ids)
     except (OSError, sqlite3.Error):
         LOG.exception("Flix-Live-Haltepunkte konnten nicht aus GTFS aufgelöst werden")
-        directory = {}
 
     visited: set[int] = set()
     for collection in (output.get("candidate_routes"), output.get("routes")):
@@ -568,6 +586,7 @@ async def normalize_live_routes(
                         continue
                     station_id = str(stop.get("station_id") or stop.get("station") or "").strip()
                     if station_id in directory:
+                        route["stop_data_source"] = source
                         stop.update({key: value for key, value in directory[station_id].items() if value not in (None, "")})
                     elif station_id in station_ids:
                         stop["station_id"] = station_id
@@ -609,7 +628,8 @@ def enrich_live_prices(schedule: dict[str, Any], live: dict[str, Any]) -> dict[s
         route["price"] = round(as_float(match.get("price")), 2)
         route["currency"] = match.get("currency") or "EUR"
         route["price_complete"] = True
-        route["price_note"] = "Livepreis aus der Flix-Such-API; vor Buchung erneut prüfen."
+        route["price_source"] = match.get("price_source") or "flix-api"
+        route["price_note"] = "Flix-Livepreis; vor Buchung erneut prüfen."
         if match.get("booking_url"): route["booking_url"] = match["booking_url"]
         enriched += 1
 
@@ -643,7 +663,8 @@ def enrich_live_prices(schedule: dict[str, Any], live: dict[str, Any]) -> dict[s
     schedule["candidate_counts"] = counts
     schedule["status"] = "ok" if candidates else ("failed" if schedule.get("status") == "failed" else "empty")
     schedule.setdefault("provider_status", {})["live_pricing"] = {
-        "provider": "flix-api", "ok": (live.get("provider_status") or {}).get("ok") is True,
+        "provider": (live.get("provider_status") or {}).get("source", "flix-api"),
+        "ok": (live.get("provider_status") or {}).get("ok") is True,
         "matched_prices": enriched, "candidate_prices": sum(len(items) for items in by_match.values()),
         "live_routes_added": live_added,
         "error": (live.get("provider_status") or {}).get("error"),

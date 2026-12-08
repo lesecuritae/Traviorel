@@ -269,6 +269,8 @@ def compact_route(route: dict[str, Any], *, include_legs: bool = True) -> dict[s
         "provider": route.get("provider"),
         "provider_code": route.get("provider_code"),
         "db_source": route.get("db_source"),
+        "data_source": route.get("data_source"),
+        "stop_data_source": route.get("stop_data_source"),
         "type": route.get("type"),
         "origin": route.get("origin") if isinstance(route.get("origin"), str) else None,
         "destination": route.get("destination") if isinstance(route.get("destination"), str) else None,
